@@ -1,0 +1,111 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ActionForm } from "@/components/action-form";
+import { EmailPreview } from "@/components/email-preview";
+import { LeadTable, type LeadStatus } from "@/components/lead-table";
+import { Card } from "@/components/ui";
+import { requireUser } from "@/lib/auth";
+import { loadLeads } from "@/lib/campaign-data";
+import { deleteDraft } from "../actions";
+
+export const metadata: Metadata = { title: "Campaign" };
+export const maxDuration = 60;
+
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+export default async function CampaignPage({ params }: PageProps<"/campaigns/[id]">) {
+  const { id } = await params;
+  const { supabase } = await requireUser();
+  const { data: c } = await supabase.from("campaigns").select("*, mailboxes(*)").eq("id", id).maybeSingle();
+  if (!c?.mailboxes) notFound();
+  const leads = await loadLeads(supabase, id);
+  const pending = leads.filter((l) => l.status === "pending");
+
+  const { timezone } = c.mailboxes;
+  const clock = new Intl.DateTimeFormat("en", {
+    timeZone: timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  const rows = leads.map((l) => {
+    const at = l.sent_at ?? l.claimed_at;
+    return {
+      id: l.id,
+      email: l.email,
+      name: [l.fields.first_name, l.fields.last_name].filter(Boolean).join(" "),
+      company: l.fields.company ?? "",
+      status: l.status as LeadStatus,
+      when: at ? clock.format(new Date(at)) : "",
+      note: l.error ?? "",
+    };
+  });
+  const sent = leads.filter((l) => l.status === "sent").length;
+
+  const facts = [
+    ["Status", c.status],
+    ["Sent", `${sent} of ${leads.length}`],
+    ["From", c.mailboxes.email],
+    ["Starts", c.start_date],
+    ["Sends", `${c.sending_days.map((d) => DAYS[d - 1]).join(", ")}, ${c.start_time.slice(0, 5)} to ${c.end_time.slice(0, 5)}`],
+    ["Timezone", timezone],
+    ["Daily limit", c.daily_limit ? `${c.daily_limit} from this campaign` : `${c.mailboxes.daily_cap}, shared by the mailbox`],
+  ];
+
+  return (
+    <div data-wide className="grid gap-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr]">
+      <h1 className="break-words text-2xl font-semibold tracking-tight lg:col-span-2">{c.name}</h1>
+      <Card>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+          {facts.map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="text-muted">{label}</dt>
+              <dd className={`min-w-0 break-words ${label === "Status" ? "capitalize" : ""}`}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {c.status === "draft" && (
+          <>
+            <p className="mt-5 text-sm text-muted">Saved as a draft. Nothing is sent, and starting isn&apos;t available yet.</p>
+            <Link
+              href={`/campaigns/${id}/edit`}
+              className="mt-4 inline-flex min-h-11 items-center rounded-md border border-line px-4 text-sm font-medium hover:border-muted"
+            >
+              Edit draft
+            </Link>
+          </>
+        )}
+      </Card>
+      {/* Second on a phone, right-hand column on a wide screen. */}
+      <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-2">
+        <Card>
+          <h2 className="mb-4 text-lg font-semibold">Leads</h2>
+          <LeadTable leads={rows} />
+        </Card>
+      </div>
+      <div className="min-w-0 space-y-6">
+      {pending.length > 0 && (
+        <Card>
+          <h2 className="mb-4 text-lg font-semibold">Emails not sent yet</h2>
+          <EmailPreview
+            leads={pending.map(({ email, fields }) => ({ email, fields }))}
+            template={{ subject: c.subject, body: c.body }}
+            mailbox={{ id: c.mailbox_id, email: c.mailboxes.email, postalAddress: c.mailboxes.postal_address }}
+          />
+        </Card>
+      )}
+      {c.status === "draft" && (
+        <Card>
+          <details>
+            <summary className="cursor-pointer text-sm font-medium">Delete draft</summary>
+            <p className="mb-2 mt-3 text-sm text-muted">
+              Deletes the campaign and its leads, including any personal lines you typed.
+            </p>
+            <ActionForm action={deleteDraft} submit="Delete this draft" busy="Deleting…" look="danger">
+              <input type="hidden" name="id" value={id} />
+            </ActionForm>
+          </details>
+        </Card>
+      )}
+      </div>
+    </div>
+  );
+}

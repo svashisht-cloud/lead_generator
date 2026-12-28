@@ -57,3 +57,36 @@ export function Narrow({ title, children }: { title: string; children: ReactNode
     </main>
   );
 }
+
+export function Toggle({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 py-3">
+      <span className="flex-1">
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="mt-0.5 block text-sm text-muted">{hint}</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={label}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="peer sr-only"
+      />
+      <span
+        aria-hidden
+        className="mt-0.5 h-6 w-10 shrink-0 rounded-full border border-muted bg-card p-0.5 transition-colors after:block after:size-4.5 after:rounded-full after:bg-muted after:transition-transform peer-checked:border-accent peer-checked:bg-accent peer-checked:after:translate-x-4 peer-checked:after:bg-accent-ink peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent"
+      />
+    </label>
+  );
+}

@@ -1,7 +1,7 @@
 -- One user must never reach another user's data, whatever they send to the API.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(57);
 
 -- Fixtures: Ann and Bob, each with a mailbox, secret, campaign, lead, history and suppression.
 insert into auth.users (id, email) values
@@ -83,12 +83,38 @@ select throws_ok($$update public.mailboxes set timezone = 'Mars/Base'$$, '23514'
 select lives_ok($$update public.campaigns set status = 'active'$$, 'can start a campaign');
 select throws_ok($$insert into public.leads (campaign_id, email) values ('aaaaaaaa-0000-0000-0000-000000000002', 'late@lead.invalid')$$, '23514', null, 'cannot add leads after starting');
 
+-- Saving drafts
+create function pg_temp.draft(p_mailbox text) returns jsonb language sql as $$
+  select jsonb_build_object('mailbox_id', p_mailbox, 'name', 'New', 'subject', 's', 'body', 'b', 'start_date', '2027-01-01',
+    'sending_days', '[1,2]'::jsonb, 'start_time', '09:00', 'end_time', '17:00', 'personal_line', true,
+    'skip_shared_inboxes', false, 'one_per_company', true, 'daily_limit', 5) $$;
+select results_eq($$select * from public.check_addresses(array['no-a@lead.invalid','old-a@lead.invalid','new@lead.invalid','no-b@lead.invalid','free@lead.invalid']) order by 1$$,
+  $$values ('new@lead.invalid', 'in_campaign'), ('no-a@lead.invalid', 'suppressed'), ('old-a@lead.invalid', 'contacted')$$, 'checks addresses against own data only');
+select is_empty($$select * from public.check_addresses(array['new@lead.invalid'], 'aaaaaaaa-0000-0000-0000-000000000002')$$, 'the draft being edited does not block itself');
+select lives_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'),
+  '[{"email":"d1@lead.invalid","fields":{"a":"1"}},{"email":"d2@lead.invalid","fields":{}}]')$$, 'saves a draft with leads');
+select is((select count(*) from public.leads l join public.campaigns c on c.id = l.campaign_id where c.name = 'New' and c.status = 'draft'), 2::bigint, 'both leads are saved');
+select lives_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001') || '{"name":"Edited"}',
+  '[{"email":"d2@lead.invalid","fields":{}},{"email":"d3@lead.invalid","fields":{}}]', (select id from public.campaigns where name = 'New'))$$, 'edits a draft');
+select results_eq($$select l.email from public.leads l join public.campaigns c on c.id = l.campaign_id where c.name = 'Edited' order by position$$,
+  array['d2@lead.invalid', 'd3@lead.invalid'], 'editing replaces the leads');
+select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001') || '{"name":"Half"}',
+  '[{"email":"d9@lead.invalid","fields":{}},{"email":"old-a@lead.invalid","fields":{}}]')$$, '23505', null, 'one bad lead rejects the whole save');
+select is_empty($$select 1 from public.campaigns where name = 'Half'$$, 'and leaves nothing behind');
+select throws_ok($$select public.save_draft(pg_temp.draft('bbbbbbbb-0000-0000-0000-000000000001'), '[{"email":"d9@lead.invalid","fields":{}}]')$$, '23503', null, 'cannot save to another mailbox');
+select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'), '[{"email":"d9@lead.invalid","fields":{}}]', 'bbbbbbbb-0000-0000-0000-000000000002')$$, '23514', null, 'cannot edit another user''s draft');
+select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'), '[{"email":"d9@lead.invalid","fields":{}}]', 'aaaaaaaa-0000-0000-0000-000000000002')$$, '23514', null, 'cannot edit a campaign that has started');
+select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'), '[]')$$, '23514', null, 'a draft needs a lead');
+
 -- Signed out -------------------------------------------------------------------
 set local role anon;
 set local request.jwt.claims = '{"role":"anon"}';
 select throws_ok('select * from public.leads', '42501', null, 'signed out: no leads');
 select throws_ok('select * from public.mailboxes', '42501', null, 'signed out: no mailboxes');
 select throws_ok('select * from public.claim_due_leads()', '42501', null, 'signed out: no claiming');
+
+select throws_ok($$select * from public.check_addresses(array['x@lead.invalid'])$$, '42501', null, 'signed out: no address checks');
+select throws_ok($$select public.save_draft('{}', '[]')$$, '42501', null, 'signed out: no saving');
 
 -- Bob's data after everything Ann tried
 reset role;

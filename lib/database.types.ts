@@ -25,14 +25,14 @@ export type Database = {
           Tables: {
             "campaigns": {
                   Row: {
-                    "body": string,"created_at": string,"end_time": string,"id": string,"mailbox_id": string,"name": string,"sending_days": (number)[],"start_date": string,"start_time": string,"started_at": string | null,"status": string,"subject": string,"user_id": string
+                    "body": string,"created_at": string,"daily_limit": number | null,"end_time": string,"id": string,"mailbox_id": string,"name": string,"one_per_company": boolean,"personal_line": boolean,"sending_days": (number)[],"skip_shared_inboxes": boolean,"start_date": string,"start_time": string,"started_at": string | null,"status": string,"subject": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "body"?: string,"created_at"?: string,"end_time"?: string,"id"?: string,"mailbox_id": string,"name": string,"sending_days"?: (number)[],"start_date": string,"start_time"?: string,"started_at"?: string | null,"status"?: string,"subject"?: string,"user_id"?: string
+                    "body"?: string,"created_at"?: string,"daily_limit"?: number | null,"end_time"?: string,"id"?: string,"mailbox_id": string,"name": string,"one_per_company"?: boolean,"personal_line"?: boolean,"sending_days"?: (number)[],"skip_shared_inboxes"?: boolean,"start_date": string,"start_time"?: string,"started_at"?: string | null,"status"?: string,"subject"?: string,"user_id"?: string
                   }
                   Update: {
-                    "body"?: string,"created_at"?: string,"end_time"?: string,"id"?: string,"mailbox_id"?: string,"name"?: string,"sending_days"?: (number)[],"start_date"?: string,"start_time"?: string,"started_at"?: string | null,"status"?: string,"subject"?: string,"user_id"?: string
+                    "body"?: string,"created_at"?: string,"daily_limit"?: number | null,"end_time"?: string,"id"?: string,"mailbox_id"?: string,"name"?: string,"one_per_company"?: boolean,"personal_line"?: boolean,"sending_days"?: (number)[],"skip_shared_inboxes"?: boolean,"start_date"?: string,"start_time"?: string,"started_at"?: string | null,"status"?: string,"subject"?: string,"user_id"?: string
                   }
                   Relationships: [
                     {
@@ -99,14 +99,14 @@ isOneToOne: true
                   ]
                 },"send_history": {
                   Row: {
-                    "attempted_at": string,"claim_id": string,"email": string,"mailbox_id": string,"outcome": string,"unsubscribe_token": string,"user_id": string
+                    "attempted_at": string,"campaign_id": string | null,"claim_id": string,"email": string,"mailbox_id": string,"outcome": string,"unsubscribe_token": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "attempted_at": string,"claim_id": string,"email": string,"mailbox_id": string,"outcome"?: string,"unsubscribe_token"?: string,"user_id": string
+                    "attempted_at": string,"campaign_id"?: string | null,"claim_id": string,"email": string,"mailbox_id": string,"outcome"?: string,"unsubscribe_token"?: string,"user_id": string
                   }
                   Update: {
-                    "attempted_at"?: string,"claim_id"?: string,"email"?: string,"mailbox_id"?: string,"outcome"?: string,"unsubscribe_token"?: string,"user_id"?: string
+                    "attempted_at"?: string,"campaign_id"?: string | null,"claim_id"?: string,"email"?: string,"mailbox_id"?: string,"outcome"?: string,"unsubscribe_token"?: string,"user_id"?: string
                   }
                   Relationships: [
                     {
@@ -137,13 +137,21 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "claim_due_leads":
+            "check_addresses":
+{ Args: { "p_campaign"?: string,"p_emails": (string)[] }; Returns: {
+              "email": string,"reason": string
+            }[]
+                           },
+"claim_due_leads":
 { Args: { "p_limit"?: number,"p_now"?: string }; Returns: {
               "body": string,"campaign_id": string,"claim_id": string,"fields": Json,"from_name": string,"lead_email": string,"lead_id": string,"mailbox_email": string,"mailbox_id": string,"postal_address": string,"subject": string,"unsubscribe_token": string,"user_id": string
             }[]
                            },
 "record_send_result":
 { Args: { "p_claim_id": string,"p_error"?: string,"p_message_id"?: string,"p_now"?: string,"p_outcome": string }; Returns: boolean
+                           },
+"save_draft":
+{ Args: { "p_campaign": Json,"p_id"?: string,"p_leads": Json }; Returns: string
                            }
           }
           Enums: {

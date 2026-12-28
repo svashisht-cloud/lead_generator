@@ -4,8 +4,9 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import type { FormState } from "@/components/action-form";
 import { requireUser } from "@/lib/auth";
-import { decryptPassword, encryptPassword } from "@/lib/crypto";
-import { describeSmtpError, isLoginFailure, openTransport } from "@/lib/smtp";
+import { encryptPassword } from "@/lib/crypto";
+import { sendToSelf } from "@/lib/send-to-self";
+import { describeSmtpError, openTransport } from "@/lib/smtp";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const EMAIL_OK = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/;
@@ -112,40 +113,10 @@ export async function updateSettings(_: FormState, data: FormData): Promise<Form
 export async function sendTest(_: FormState, data: FormData): Promise<FormState> {
   const { mailbox } = await ownMailbox(data);
   if (!mailbox) return GONE;
-  const admin = createAdminClient();
-  const { data: secret } = await admin
-    .from("mailbox_secrets")
-    .select("encrypted_password")
-    .eq("mailbox_id", mailbox.id)
-    .maybeSingle();
-  if (!secret) return { error: "Enter the mailbox password first." };
-
-  let password: string;
-  try {
-    password = decryptPassword(secret.encrypted_password, mailbox.id);
-  } catch {
-    return { error: "The saved password can't be read. Enter it again below." };
-  }
-
-  const transport = openTransport(mailbox.email, password);
-  try {
-    await transport.sendMail({
-      from: { name: mailbox.from_name, address: mailbox.email },
-      to: mailbox.email,
-      subject: "Test from Outreach mailer",
-      text: `Your mailbox is connected and can send.\n\n${mailbox.from_name}\n${mailbox.postal_address}\n`,
-    });
-    return { ok: `Test sent to ${mailbox.email}. Check that inbox.` };
-  } catch (error) {
-    const message = describeSmtpError(error);
-    if (isLoginFailure(error)) {
-      await admin.from("mailboxes").update({ paused: true, last_error: message }).eq("id", mailbox.id);
-      revalidatePath("/mailbox");
-    }
-    return { error: message };
-  } finally {
-    transport.close();
-  }
+  return sendToSelf(mailbox, {
+    subject: "Test from Outreach mailer",
+    text: `Your mailbox is connected and can send.\n\n${mailbox.from_name}\n${mailbox.postal_address}\n`,
+  });
 }
 
 export async function setPaused(_: FormState, data: FormData): Promise<FormState> {

@@ -1,0 +1,791 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
+import { EmailPreview } from "@/components/email-preview";
+import { Button, Card, Field, Input, Notice, Select, Textarea, Toggle } from "@/components/ui";
+import {
+  appendRows, checkLeads, fieldName, guessColumns, isEmail, MAX_LEADS, normaliseEmail, templateProblems, toLeads, toTable,
+  type Options, type Table, type Taken, type Template,
+} from "@/lib/campaign";
+import type { MailboxOption } from "@/lib/campaign-data";
+import { estimateFinish, localNow, type Schedule } from "@/lib/schedule";
+import { findTaken, importSheet, saveCampaign } from "./actions";
+
+export type Draft = {
+  name: string;
+  mailboxId: string;
+  source: string;
+  table: Table;
+  /** What each column is: "email", a field name, or "" to ignore it. */
+  columns: string[];
+  template: Template;
+  options: Options;
+  schedule: Schedule;
+};
+
+const STEPS = ["Leads", "Email", "Check leads", "Schedule and preview"];
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const TYPED = "typed in";
+const KNOWN = ["first_name", "last_name", "company", "personal_line"];
+const count = (n: number, one: string) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
+const longDate = (date: string) =>
+  new Date(`${date}T00:00:00Z`).toLocaleDateString("en", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+
+function emptyDraft(mailbox: MailboxOption): Draft {
+  return {
+    name: "",
+    mailboxId: mailbox.id,
+    source: "",
+    table: { headers: [], rows: [] },
+    columns: [],
+    template: { subject: "", body: "" },
+    options: { personalLine: true, skipSharedInboxes: false, onePerCompany: true },
+    schedule: {
+      startDate: localNow(mailbox.timezone).date,
+      days: [1, 2, 3, 4, 5],
+      startTime: "09:00",
+      endTime: "17:00",
+      dailyLimit: null,
+    },
+  };
+}
+
+function restore(key: string): Draft | null {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+type StepProps = { draft: Draft; change: (part: Partial<Draft>) => void };
+
+export default function Editor({
+  userId,
+  mailboxes,
+  campaignId,
+  saved,
+}: {
+  userId: string;
+  mailboxes: MailboxOption[];
+  campaignId?: string;
+  saved?: Draft;
+}) {
+  // Typing personal lines takes a while, so unsaved work survives a closed tab.
+  const key = `draft:${userId}:${campaignId ?? "new"}`;
+  const [restored] = useState(() => restore(key));
+  const [draft, setDraft] = useState<Draft>(() => restored ?? saved ?? emptyDraft(mailboxes[0]));
+  const [step, setStep] = useState(0);
+  const [taken, setTaken] = useState<Map<string, Taken>>(new Map());
+  const [error, setError] = useState<string>();
+  const [showProblems, setShowProblems] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const finished = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const router = useRouter();
+
+  useEffect(() => {
+    if (finished.current) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(draft));
+    } catch {
+      // Storage is full or blocked. Only the safety copy is lost.
+    }
+  }, [key, draft]);
+
+  const mailbox = mailboxes.find((m) => m.id === draft.mailboxId) ?? mailboxes[0];
+  const change = (part: Partial<Draft>) => setDraft((d) => ({ ...d, ...part }));
+  const leads = useMemo(() => toLeads(draft.table, draft.columns), [draft.table, draft.columns]);
+  const checked = useMemo(
+    () => checkLeads(leads, draft.template, draft.options, taken),
+    [leads, draft.template, draft.options, taken],
+  );
+  const ready = useMemo(() => checked.filter((l) => !l.problem), [checked]);
+
+  const problems = [
+    () => [
+      ...(draft.name.trim() ? [] : ["Give the campaign a name."]),
+      ...(draft.table.rows.length === 0
+        ? ["Add your leads."]
+        : draft.columns.includes("email")
+          ? []
+          : ["Choose which column has the email addresses."]),
+      ...(draft.table.rows.length > MAX_LEADS
+        ? [`That's ${count(draft.table.rows.length, "row")}. The most in one campaign is ${MAX_LEADS}.`]
+        : []),
+    ],
+    () => templateProblems(draft.template, draft.columns, draft.options),
+    () => (ready.length ? [] : ["No leads are ready yet."]),
+    () => [
+      ...(draft.schedule.startDate ? [] : ["Choose a start date."]),
+      ...(draft.schedule.days.length ? [] : ["Choose at least one sending day."]),
+      ...(draft.schedule.startTime && draft.schedule.startTime < draft.schedule.endTime
+        ? []
+        : ["The end time must be after the start time."]),
+      ...(draft.schedule.dailyLimit === 0 ? ["Set this campaign's daily limit to at least 1."] : []),
+    ],
+  ][step]();
+
+  function open(to: number) {
+    setStep(to);
+    setShowProblems(false);
+    setError(undefined);
+    window.scrollTo(0, 0);
+    requestAnimationFrame(() => heading.current?.focus());
+  }
+
+  function next() {
+    if (problems.length) return setShowProblems(true);
+    if (step === 0 || step === 1) {
+      startTransition(async () => {
+        const found = await findTaken([...new Set(leads.map((l) => l.email))], campaignId);
+        if (!found) return setError("Couldn't check the addresses. Try again.");
+        setTaken(new Map(found));
+        open(step + 1);
+      });
+    } else if (step < 3) {
+      open(step + 1);
+    } else {
+      startTransition(async () => {
+        const result = await saveCampaign(
+          {
+            name: draft.name,
+            mailboxId: mailbox.id,
+            template: draft.template,
+            options: draft.options,
+            schedule: draft.schedule,
+            leads: ready.map(({ email, fields }) => ({ email, fields })),
+          },
+          campaignId,
+        );
+        if (!result.id) return setError(result.error ?? "Couldn't save the campaign.");
+        finished.current = true;
+        localStorage.removeItem(key);
+        router.push(`/campaigns/${result.id}`);
+      });
+    }
+  }
+
+  function startOver() {
+    setDraft(saved ?? emptyDraft(mailboxes[0]));
+    open(0);
+  }
+
+  return (
+    <>
+      <div>
+        <p className="text-sm text-muted">
+          Step {step + 1} of {STEPS.length}
+        </p>
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">
+          {STEPS[step]}
+        </h1>
+      </div>
+      {step === 0 && restored && (
+        <p className="text-sm text-muted">
+          Picked up where you left off.{" "}
+          <button type="button" onClick={startOver} className="font-medium text-ink underline">
+            Start over
+          </button>
+        </p>
+      )}
+
+      {step === 0 && <LeadsStep draft={draft} change={change} mailboxes={mailboxes} />}
+      {step === 1 && <EmailStep draft={draft} change={change} />}
+      {step === 2 && <CheckStep draft={draft} change={change} checked={checked} ready={ready.length} />}
+      {step === 3 && (
+        <>
+          <ScheduleStep draft={draft} change={change} mailbox={mailbox} ready={ready.length} />
+          <Card>
+            <h2 className="mb-4 text-lg font-semibold">Preview</h2>
+            <EmailPreview leads={ready} template={draft.template} mailbox={mailbox} />
+          </Card>
+        </>
+      )}
+
+      {showProblems && problems.length > 0 && (
+        <Notice kind="error">
+          {problems.map((p) => (
+            <span key={p} className="block">
+              {p}
+            </span>
+          ))}
+        </Notice>
+      )}
+      {error && <Notice kind="error">{error}</Notice>}
+      <div className="flex gap-3">
+        {step > 0 && (
+          <Button type="button" look="secondary" disabled={pending} onClick={() => open(step - 1)}>
+            Back
+          </Button>
+        )}
+        <Button type="button" disabled={pending} onClick={next}>
+          {step < 3
+            ? pending ? "Checking…" : `Continue to ${STEPS[step + 1].toLowerCase()}`
+            : pending ? "Saving…" : `Save draft with ${count(ready.length, "lead")}`}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+// ---- 1. Leads ---------------------------------------------------------------
+
+function LeadsStep({ draft, change, mailboxes }: StepProps & { mailboxes: MailboxOption[] }) {
+  const [way, setWay] = useState<"file" | "paste" | "sheet" | "manual">(draft.source === TYPED ? "manual" : "file");
+  const [text, setText] = useState("");
+  const [link, setLink] = useState("");
+  const [error, setError] = useState<string>();
+  const [incoming, setIncoming] = useState<Pick<Draft, "table" | "columns" | "source">>();
+  const [pending, startTransition] = useTransition();
+  const { table, columns } = draft;
+
+  function accept(cells: unknown[][], source: string) {
+    const next = toTable(cells);
+    if (!next.rows.length) return setError("No rows found. The first row should be column names.");
+    setError(undefined);
+    const list = { table: next, columns: guessColumns(next), source };
+    // Never throw away leads that are already here without asking.
+    if (table.rows.length) setIncoming(list);
+    else change(list);
+  }
+
+  function addIncoming() {
+    if (!incoming) return;
+    const source = draft.source.includes(incoming.source) ? draft.source : `${draft.source} and ${incoming.source}`;
+    change({ ...appendRows({ table, columns }, incoming), source });
+    setIncoming(undefined);
+  }
+
+  async function parseCsv(csv: string, source: string) {
+    const { default: Papa } = await import("papaparse");
+    accept(Papa.parse<string[]>(csv.replace(/^\uFEFF/, ""), { skipEmptyLines: "greedy" }).data, source);
+  }
+
+  const run = (job: () => Promise<void>) =>
+    startTransition(async () => {
+      try {
+        await job();
+      } catch {
+        setError("Couldn't read that. Save it as .xlsx or .csv and try again.");
+      }
+    });
+
+  const readFile = (file: File) =>
+    run(async () => {
+      if (file.size > 10_000_000) return setError("That file is over 10 MB. Split it into smaller lists.");
+      if (/\.xlsx$/i.test(file.name)) {
+        const { readSheet } = await import("read-excel-file/browser");
+        accept(await readSheet(file), file.name);
+      } else if (/\.(csv|tsv|txt)$/i.test(file.name)) {
+        await parseCsv(await file.text(), file.name);
+      } else {
+        setError("Use an .xlsx or .csv file. Older .xls files need saving as .xlsx first.");
+      }
+    });
+
+  return (
+    <>
+      <Card>
+        <div className="space-y-4">
+          <Field label="Campaign name" hint="Only you see this">
+            <Input value={draft.name} onChange={(e) => change({ name: e.target.value })} />
+          </Field>
+          {mailboxes.length > 1 && (
+            <Field label="Send from">
+              <Select value={draft.mailboxId} onChange={(e) => change({ mailboxId: e.target.value })}>
+                {mailboxes.map((m) => (
+                  <option key={m.id} value={m.id}>{m.email}</option>
+                ))}
+              </Select>
+            </Field>
+          )}
+        </div>
+        <div className="mt-4 border-t border-line pt-1">
+          <Toggle
+            label="Personal line for each lead"
+            hint="A sentence written just for them. Add it with your leads, or fill it in later on Check leads."
+            checked={draft.options.personalLine}
+            onChange={(personalLine) => change({ options: { ...draft.options, personalLine } })}
+          />
+        </div>
+      </Card>
+
+      <Card>
+        <h2 className="mb-3 text-lg font-semibold">Where are your leads?</h2>
+        <div role="group" aria-label="Lead source" className="mb-4 flex rounded-md border border-line p-1">
+          {([["file", "Upload"], ["paste", "Paste"], ["sheet", "Google Sheet"], ["manual", "Manual"]] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={way === id}
+              onClick={() => { setWay(id); setError(undefined); }}
+              className="min-h-10 flex-auto rounded px-1 text-sm font-medium aria-pressed:bg-accent aria-pressed:text-accent-ink"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="space-y-4">
+          {way === "file" && (
+            <Field label="Excel or CSV file" hint="If a workbook has several sheets, the first one is used.">
+              <input
+                type="file"
+                accept=".xlsx,.csv,.tsv,.txt"
+                disabled={pending}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) readFile(file);
+                  e.target.value = "";
+                }}
+                className="block w-full text-sm file:mr-3 file:min-h-11 file:rounded-md file:border file:border-solid file:border-line file:bg-card file:px-4 file:font-medium file:text-ink"
+              />
+            </Field>
+          )}
+          {way === "paste" && (
+            <>
+              <Field label="Rows" hint="Copy the cells from any spreadsheet, including the column names.">
+                <Textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} />
+              </Field>
+              <Button type="button" look="secondary" disabled={pending || !text.trim()} onClick={() => run(() => parseCsv(text, "pasted rows"))}>
+                Use these rows
+              </Button>
+            </>
+          )}
+          {way === "sheet" && (
+            <>
+              <Field
+                label="Google Sheets link"
+                hint="The sheet must be shared as “Anyone with the link”, so anyone who gets that link can read it. To keep it private, use Paste. Rows are copied once, so later edits to the sheet aren't picked up."
+              >
+                <Input type="url" inputMode="url" value={link} onChange={(e) => setLink(e.target.value)} />
+              </Field>
+              <Button
+                type="button"
+                look="secondary"
+                disabled={pending || !link.trim()}
+                onClick={() =>
+                  run(async () => {
+                    const result = await importSheet(link);
+                    if ("error" in result) return setError(result.error);
+                    await parseCsv(result.csv, "Google Sheet");
+                  })
+                }
+              >
+                {pending ? "Getting rows…" : "Get rows"}
+              </Button>
+            </>
+          )}
+          {way === "manual" && <ManualLeads draft={draft} change={change} />}
+          {error && <Notice kind="error">{error}</Notice>}
+          {incoming && (
+            <div role="status" className="space-y-3 rounded-md border border-line p-4">
+              <p className="text-sm">
+                Found {count(incoming.table.rows.length, "row")} in {incoming.source}. You already have{" "}
+                {count(table.rows.length, "row")} from {draft.source}.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <Button type="button" onClick={addIncoming}>Add to the list</Button>
+                <Button
+                  type="button"
+                  look="secondary"
+                  onClick={() => { change(incoming); setIncoming(undefined); }}
+                >
+                  Replace the list
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {table.rows.length > 0 && draft.source !== TYPED && (
+        <Card>
+          <h2 className="text-lg font-semibold">Match your columns</h2>
+          <p className="mb-2 mt-1 text-sm text-muted">
+            {count(table.rows.length, "row")} from {draft.source}
+          </p>
+          <ul className="divide-y divide-line">
+            {table.headers.map((header, i) => (
+              <li key={i} className="grid gap-2 py-3 sm:grid-cols-2 sm:items-center">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">{header}</span>
+                  <span className="block truncate text-sm text-muted">
+                    {table.rows.find((r) => r[i])?.[i] ?? "Empty column"}
+                  </span>
+                </span>
+                <Select
+                  aria-label={`Use ${header} as`}
+                  value={columns[i]}
+                  onChange={(e) =>
+                    // Each field comes from one column, so picking it here clears it elsewhere.
+                    change({ columns: columns.map((c, j) => (j === i ? e.target.value : c === e.target.value ? "" : c)) })
+                  }
+                >
+                  <option value="email">Email address</option>
+                  {[...new Set([...KNOWN, fieldName(header), columns[i]])]
+                    .filter((name) => name && name !== "email")
+                    .map((name) => (
+                      <option key={name} value={name}>{`{${name}}`}</option>
+                    ))}
+                  <option value="">Don&apos;t import</option>
+                </Select>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </>
+  );
+}
+
+function ManualLeads({ draft, change }: StepProps) {
+  const [error, setError] = useState<string>();
+  const first = useRef<HTMLInputElement>(null);
+  const { table, columns } = draft;
+  const { personalLine } = draft.options;
+  const leads = toLeads(table, columns);
+
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const [name, company, email] = ["first_name", "company", "email"].map((k) => String(data.get(k) ?? "").trim());
+    const address = normaliseEmail(email);
+    if (!isEmail(address)) return setError("Enter a valid email address.");
+    if (leads.some((l) => l.email === address)) return setError(`${address} is already in the list.`);
+    setError(undefined);
+    const line = String(data.get("personal_line") ?? "").trim();
+    const row = {
+      table: {
+        headers: ["Email", "First name", "Company", ...(personalLine ? ["Personal line"] : [])],
+        rows: [[address, name, company, ...(personalLine ? [line] : [])]],
+      },
+      columns: ["email", "first_name", "company", ...(personalLine ? ["personal_line"] : [])],
+    };
+    change(
+      table.rows.length
+        ? {
+            ...appendRows({ table, columns }, row),
+            source: draft.source.includes(TYPED) ? draft.source : `${draft.source} and ${TYPED}`,
+          }
+        : { ...row, source: TYPED },
+    );
+    form.reset();
+    first.current?.focus();
+  }
+
+  return (
+    <>
+      <form onSubmit={add} noValidate className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="First name">
+            <Input ref={first} name="first_name" autoComplete="off" />
+          </Field>
+          <Field label="Company name">
+            <Input name="company" autoComplete="off" />
+          </Field>
+        </div>
+        <Field label="Email address">
+          <Input name="email" type="email" autoComplete="off" />
+        </Field>
+        {personalLine && (
+          <Field label="Personal line" hint="Optional for now. Leads without one aren't emailed.">
+            <Textarea name="personal_line" rows={2} />
+          </Field>
+        )}
+        {error && <Notice kind="error">{error}</Notice>}
+        <Button type="submit" look="secondary">Add lead</Button>
+      </form>
+      {leads.length > 0 && (
+        <div>
+          <p className="border-t border-line pt-4 text-sm font-medium" aria-live="polite">
+            {count(leads.length, "lead")} in the list
+          </p>
+          <ul className="mt-1 max-h-80 divide-y divide-line overflow-y-auto">
+            {leads.map((lead, i) => (
+              <li key={`${i}-${lead.email}`} className="flex items-center gap-3 py-1.5 text-sm">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{lead.email || `Row ${i + 1}`}</span>
+                  <span className="block truncate text-muted">
+                    {[lead.fields.first_name, lead.fields.company].filter(Boolean).join(" · ") || "No name or company"}
+                  </span>
+                  {personalLine && (
+                    <span className="line-clamp-2 break-words text-muted">
+                      {lead.fields.personal_line || "No personal line yet"}
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${lead.email || `row ${i + 1}`}`}
+                  onClick={() => change({ table: { ...table, rows: table.rows.filter((_, j) => j !== i) } })}
+                  className="min-h-11 px-2 text-danger hover:underline"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---- 2. Email ---------------------------------------------------------------
+
+function EmailStep({ draft, change }: StepProps) {
+  const { template, options, columns } = draft;
+  const body = useRef<HTMLTextAreaElement>(null);
+  const available = [
+    ...new Set([
+      ...columns.filter((c) => c && c !== "email" && c !== "personal_line"),
+      ...(options.personalLine ? ["personal_line"] : []),
+    ]),
+  ];
+
+  function insert(name: string) {
+    const el = body.current;
+    const at = el?.selectionStart ?? template.body.length;
+    const end = el?.selectionEnd ?? at;
+    const token = `{${name}}`;
+    change({ template: { ...template, body: template.body.slice(0, at) + token + template.body.slice(end) } });
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(at + token.length, at + token.length);
+    });
+  }
+
+  return (
+    <Card>
+      <div className="space-y-4">
+        <Field label="Subject">
+          <Input
+            value={template.subject}
+            placeholder="Quick idea for {company}"
+            onChange={(e) => change({ template: { ...template, subject: e.target.value } })}
+          />
+        </Field>
+        <Field label="Email">
+          <Textarea
+            ref={body}
+            rows={12}
+            value={template.body}
+            placeholder={"Hi {first_name},\n\n…"}
+            onChange={(e) => change({ template: { ...template, body: e.target.value } })}
+          />
+        </Field>
+        <div>
+          <p className="mb-2 text-sm text-muted">Tap to insert into the email:</p>
+          <div className="flex flex-wrap gap-2">
+            {available.map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => insert(name)}
+                className="min-h-10 rounded-md border border-line px-3 text-sm hover:border-muted"
+              >{`{${name}}`}</button>
+            ))}
+          </div>
+        </div>
+        <p className="text-sm text-muted">Your postal address and an unsubscribe link are added at the end.</p>
+      </div>
+    </Card>
+  );
+}
+
+// ---- 3. Check leads ---------------------------------------------------------
+
+function CheckStep({
+  draft,
+  change,
+  checked,
+  ready,
+}: StepProps & { checked: ReturnType<typeof checkLeads>; ready: number }) {
+  const [shown, setShown] = useState(25);
+  const { table, columns, options } = draft;
+  // Rows filled in here stay listed, so the page doesn't jump and typos can be corrected.
+  const [edited, setEdited] = useState<Record<number, string[]>>({});
+  const fixable = checked
+    .map((l) => ({ ...l, show: [...new Set([...(edited[l.row] ?? []), ...l.missing])].sort() }))
+    .filter((l) => l.show.length);
+  const stillMissing = checked.filter((l) => l.missing.length).length;
+  const leftOut = checked.filter((l) => l.problem && !l.missing.length);
+
+  function fix(row: number, field: string, value: string) {
+    const current = checked[row].fields[field] ?? "";
+    if (value.trim() === current) return;
+    setEdited((e) => ({ ...e, [row]: [...new Set([...(e[row] ?? []), field])] }));
+    const has = columns.indexOf(field);
+    const at = has >= 0 ? has : columns.length;
+    change({
+      columns: has >= 0 ? columns : [...columns, field],
+      table: {
+        headers: has >= 0 ? table.headers : [...table.headers, field],
+        rows: table.rows.map((cells, i) => {
+          const next = has >= 0 ? [...cells] : [...cells, ""];
+          if (i === row) next[at] = value.trim();
+          return next;
+        }),
+      },
+    });
+  }
+
+  return (
+    <>
+      <Card>
+        <p className="text-lg font-semibold" aria-live="polite">
+          {count(ready, "lead")} ready
+          <span className="font-normal text-muted"> · {checked.length - ready} left out</span>
+        </p>
+        <div className="mt-2 divide-y divide-line">
+          <Toggle
+            label="One person per company"
+            hint="Keeps the first lead at each company's domain. Gmail and similar aren't grouped."
+            checked={options.onePerCompany}
+            onChange={(onePerCompany) => change({ options: { ...options, onePerCompany } })}
+          />
+          <Toggle
+            label="Skip shared inboxes"
+            hint="Leaves out addresses like info@ and support@."
+            checked={options.skipSharedInboxes}
+            onChange={(skipSharedInboxes) => change({ options: { ...options, skipSharedInboxes } })}
+          />
+        </div>
+      </Card>
+
+      {fixable.length > 0 && (
+        <Card>
+          <h2 className="text-lg font-semibold">Fill in what&apos;s missing</h2>
+          <p className="mb-2 mt-1 text-sm text-muted">
+            {stillMissing === 0
+              ? "All filled in."
+              : `${count(stillMissing, "lead")} still missing something the email uses. Any you leave blank won't be emailed.`}
+          </p>
+          <ul className="divide-y divide-line">
+            {fixable.slice(0, shown).map((lead) => (
+              <li key={lead.row} className="space-y-3 py-4">
+                <div>
+                  <p className="break-all text-sm font-medium">{lead.email}</p>
+                  <p className="line-clamp-2 break-words text-sm text-muted">
+                    {Object.entries(lead.fields).filter(([, v]) => v).map(([, v]) => v).join(" · ")}
+                  </p>
+                </div>
+                {lead.show.map((field) => {
+                  const props = {
+                    "aria-label": `${field} for ${lead.email}`,
+                    defaultValue: lead.fields[field] ?? "",
+                    onBlur: (e: { target: { value: string } }) => fix(lead.row, field, e.target.value),
+                  };
+                  return (
+                    <Field key={field} label={`{${field}}`}>
+                      {field === "personal_line" ? <Textarea rows={2} {...props} /> : <Input {...props} />}
+                    </Field>
+                  );
+                })}
+              </li>
+            ))}
+          </ul>
+          {fixable.length > shown && (
+            <Button type="button" look="secondary" onClick={() => setShown(shown + 25)}>
+              Show more
+            </Button>
+          )}
+        </Card>
+      )}
+
+      {leftOut.length > 0 && (
+        <Card>
+          <h2 className="mb-2 text-lg font-semibold">Left out</h2>
+          <ul className="max-h-96 divide-y divide-line overflow-y-auto">
+            {leftOut.map((lead) => (
+              <li key={lead.row} className="py-2.5 text-sm">
+                <span className="block break-all font-medium">{lead.email || `Row ${lead.row + 1}`}</span>
+                <span className="text-muted">{lead.problem}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </>
+  );
+}
+
+// ---- 4. Schedule ------------------------------------------------------------
+
+function ScheduleStep({ draft, change, mailbox, ready }: StepProps & { mailbox: MailboxOption; ready: number }) {
+  const { schedule } = draft;
+  const set = (part: Partial<Schedule>) => change({ schedule: { ...schedule, ...part } });
+  const finish = estimateFinish({ ...schedule, leads: ready }, mailbox, mailbox.ahead);
+
+  return (
+    <Card>
+      <div className="space-y-4">
+        <Field label="Start date">
+          <Input type="date" value={schedule.startDate} onChange={(e) => set({ startDate: e.target.value })} />
+        </Field>
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium">Sending days</legend>
+          <div className="grid grid-cols-7 gap-1">
+            {DAYS.map((label, i) => {
+              const day = i + 1;
+              const on = schedule.days.includes(day);
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() =>
+                    set({ days: on ? schedule.days.filter((d) => d !== day) : [...schedule.days, day].sort() })
+                  }
+                  className="min-h-11 rounded-md border border-line text-sm aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-accent-ink"
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="From">
+            <Input type="time" value={schedule.startTime} onChange={(e) => set({ startTime: e.target.value })} />
+          </Field>
+          <Field label="Until">
+            <Input type="time" value={schedule.endTime} onChange={(e) => set({ endTime: e.target.value })} />
+          </Field>
+        </div>
+        <p className="text-sm text-muted">Times are in {mailbox.timezone}, your mailbox&apos;s timezone.</p>
+        <div className="border-t border-line pt-1">
+          <Toggle
+            label="Lower daily limit for this campaign"
+            hint={`Your mailbox sends up to ${mailbox.dailyCap} a day. Set fewer here to leave room for other campaigns.`}
+            checked={schedule.dailyLimit !== null}
+            onChange={(on) => set({ dailyLimit: on ? Math.max(1, Math.floor(mailbox.dailyCap / 2)) : null })}
+          />
+          {schedule.dailyLimit !== null && (
+            <Field label="Emails per day from this campaign">
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={mailbox.dailyCap}
+                value={schedule.dailyLimit || ""}
+                onChange={(e) =>
+                  set({ dailyLimit: Math.min(100, Math.max(0, Math.floor(Number(e.target.value)))) })
+                }
+              />
+            </Field>
+          )}
+        </div>
+        <p className="rounded-md bg-ok-soft px-3 py-2.5 text-sm text-ok">
+          {finish
+            ? `${count(ready, "email")}, finishing around ${longDate(finish)} if you start now.`
+            : "With this schedule it wouldn't finish within two years."}
+          {mailbox.ahead.some((q) => q.leads > 0) && " Campaigns already running go first."}
+        </p>
+      </div>
+    </Card>
+  );
+}

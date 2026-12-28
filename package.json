@@ -24,6 +24,7 @@
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "26.6.12",
     "@types/nodemailer": "8.0.2",
+    "@types/papaparse": "5.5.3",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
@@ -40,8 +41,10 @@
     "@supabase/supabase-js": "2.121.0",
     "next": "16.5.3",
     "nodemailer": "11.4.1",
+    "papaparse": "5.7.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "read-excel-file": "9.3.28",
     "server-only": "0.0.1"
   }
 }

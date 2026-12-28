@@ -161,6 +161,32 @@ describe("daily cap", () => {
   });
 });
 
+describe("campaign limit", () => {
+  test("holds a campaign back while others use the rest of the mailbox cap", async () => {
+    const u = await user(); const m = await mailbox(u, { cap: 5 });
+    const a = await campaign(u, m, 10); const b = await campaign(u, m, 10);
+    await q("update campaigns set daily_limit = 2 where id = $1", [a]);
+    const from: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      await due(m);
+      const now = plus(MON, i * 5);
+      for (const c of await claim(now)) { from.push(c.campaign_id); await record(c.claim_id, "sent", now); }
+    }
+    expect(from).toEqual([a, a, b, b, b]);
+  });
+
+  test("a campaign at its limit waits for tomorrow, then continues", async () => {
+    const u = await user(); const m = await mailbox(u);
+    const a = await campaign(u, m, 10);
+    await q("update campaigns set daily_limit = 1 where id = $1", [a]);
+    const [c] = await claim(MON);
+    await record(c.claim_id, "sent", MON);
+    const next = ((await box(m)).next_send_at as Date).toISOString();
+    expect(next >= "2027-01-05T09:00" && next < "2027-01-05T09:31").toBe(true);
+    expect(await claim(plus(next, 5))).toHaveLength(1);
+  });
+});
+
 describe("sending window", () => {
   const claims = async (tz: string, now: string, opts: Row = {}) => {
     const u = await user(); const m = await mailbox(u, { tz });
