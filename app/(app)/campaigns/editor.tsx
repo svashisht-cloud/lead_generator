@@ -24,7 +24,8 @@ export type Draft = {
   schedule: Schedule;
 };
 
-const STEPS = ["Leads", "Email", "Check leads", "Schedule and preview"];
+const STEPS = ["Leads", "Email", "Check leads", "Schedule", "Review"];
+const LAST = STEPS.length - 1;
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const TYPED = "typed in";
 const KNOWN = ["first_name", "last_name", "company", "personal_line"];
@@ -53,7 +54,8 @@ function emptyDraft(mailbox: MailboxOption): Draft {
 
 function restore(key: string): Draft | null {
   try {
-    return JSON.parse(localStorage.getItem(key) ?? "null");
+    const draft: Draft | null = JSON.parse(localStorage.getItem(key) ?? "null");
+    return draft && (draft.name.trim() || draft.table.rows.length) ? draft : null;
   } catch {
     return null;
   }
@@ -125,6 +127,7 @@ export default function Editor({
         : ["The end time must be after the start time."]),
       ...(draft.schedule.dailyLimit === 0 ? ["Set this campaign's daily limit to at least 1."] : []),
     ],
+    () => [],
   ][step]();
 
   function open(to: number) {
@@ -137,14 +140,15 @@ export default function Editor({
 
   function next() {
     if (problems.length) return setShowProblems(true);
+    setError(undefined);
     if (step === 0 || step === 1) {
       startTransition(async () => {
-        const found = await findTaken([...new Set(leads.map((l) => l.email))], campaignId);
+        const found = await findTaken([...new Set(leads.map((l) => l.email))], campaignId).catch(() => null);
         if (!found) return setError("Couldn't check the addresses. Try again.");
         setTaken(new Map(found));
         open(step + 1);
       });
-    } else if (step < 3) {
+    } else if (step < LAST) {
       open(step + 1);
     } else {
       startTransition(async () => {
@@ -158,11 +162,12 @@ export default function Editor({
             leads: ready.map(({ email, fields }) => ({ email, fields })),
           },
           campaignId,
-        );
-        if (!result.id) return setError(result.error ?? "Couldn't save the campaign.");
+        ).catch(() => ({ id: undefined, error: undefined }));
+        if (!result.id)
+          return setError(result.error ?? "Couldn't reach the server, so nothing was saved. Check your connection and try again.");
         finished.current = true;
         localStorage.removeItem(key);
-        router.push(`/campaigns/${result.id}`);
+        router.push(`/campaigns/${result.id}?${campaignId ? "saved" : "created"}`);
       });
     }
   }
@@ -176,10 +181,30 @@ export default function Editor({
     <>
       <div>
         <p className="text-sm text-muted">
-          Step {step + 1} of {STEPS.length}
+          {campaignId
+            ? "Editing. Changes aren't saved until the last step."
+            : "New campaign. It isn't created until the last step."}
         </p>
-        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">
-          {STEPS[step]}
+        <ol className="mt-3 flex gap-1.5" aria-label="Steps">
+          {STEPS.map((label, i) => (
+            <li key={label} className="min-w-0 flex-1">
+              {/* Earlier steps can be reopened. Later ones need the checks that Continue runs. */}
+              <button
+                type="button"
+                disabled={i >= step || pending}
+                aria-current={i === step ? "step" : undefined}
+                onClick={() => open(i)}
+                className={`w-full border-t-4 pt-2 text-left text-xs sm:text-sm ${
+                  i <= step ? "border-accent" : "border-line text-muted"
+                } ${i === step ? "font-semibold" : ""} ${i < step ? "hover:underline" : ""}`}
+              >
+                {label}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <h1 ref={heading} tabIndex={-1} className="mt-6 text-2xl font-semibold tracking-tight outline-none">
+          {step === LAST ? (campaignId ? "Review your changes" : "Review and create") : STEPS[step]}
         </h1>
       </div>
       {step === 0 && restored && (
@@ -194,13 +219,19 @@ export default function Editor({
       {step === 0 && <LeadsStep draft={draft} change={change} mailboxes={mailboxes} />}
       {step === 1 && <EmailStep draft={draft} change={change} />}
       {step === 2 && <CheckStep draft={draft} change={change} checked={checked} ready={ready.length} />}
-      {step === 3 && (
+      {step === 3 && <ScheduleStep draft={draft} change={change} mailbox={mailbox} ready={ready.length} />}
+      {step === LAST && (
         <>
-          <ScheduleStep draft={draft} change={change} mailbox={mailbox} ready={ready.length} />
+          <Summary draft={draft} mailbox={mailbox} ready={ready.length} leftOut={checked.length - ready.length} />
           <Card>
-            <h2 className="mb-4 text-lg font-semibold">Preview</h2>
+            <h2 className="mb-4 text-lg font-semibold">Read the emails</h2>
             <EmailPreview leads={ready} template={draft.template} mailbox={mailbox} />
           </Card>
+          <p className="text-sm text-muted">
+            {campaignId
+              ? "Your changes aren't saved yet."
+              : "This campaign isn't created yet. Creating it saves it to your campaigns list. It doesn't email anyone."}
+          </p>
         </>
       )}
 
@@ -221,12 +252,52 @@ export default function Editor({
           </Button>
         )}
         <Button type="button" disabled={pending} onClick={next}>
-          {step < 3
+          {step < LAST
             ? pending ? "Checking…" : `Continue to ${STEPS[step + 1].toLowerCase()}`
-            : pending ? "Saving…" : `Save draft with ${count(ready.length, "lead")}`}
+            : campaignId
+              ? pending ? "Saving…" : "Save changes"
+              : pending ? "Creating…" : "Create campaign"}
         </Button>
       </div>
     </>
+  );
+}
+
+// ---- 5. Review --------------------------------------------------------------
+
+function Summary({
+  draft,
+  mailbox,
+  ready,
+  leftOut,
+}: {
+  draft: Draft;
+  mailbox: MailboxOption;
+  ready: number;
+  leftOut: number;
+}) {
+  const { schedule } = draft;
+  const finish = estimateFinish({ ...schedule, leads: ready }, mailbox, mailbox.ahead);
+  const facts = [
+    ["Name", draft.name],
+    ["Leads", leftOut ? `${ready} (${leftOut} left out)` : String(ready)],
+    ["From", mailbox.email],
+    ["Starts", longDate(schedule.startDate)],
+    ["Sends", `${schedule.days.map((d) => DAYS[d - 1]).join(", ")}, ${schedule.startTime} to ${schedule.endTime}`],
+    ["Per day", schedule.dailyLimit ? `Up to ${schedule.dailyLimit}` : `Up to ${mailbox.dailyCap}, shared by the mailbox`],
+    ["Finishes", finish ? `Around ${longDate(finish)}` : "Not within two years"],
+  ];
+  return (
+    <Card>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+        {facts.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted">{label}</dt>
+            <dd className="min-w-0 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
   );
 }
 

@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { CampaignStatus } from "@/components/campaign-status";
 import { Card } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
+import { Unfinished } from "./unfinished";
 
 export const metadata: Metadata = { title: "Campaigns" };
 
 export default async function CampaignsPage() {
-  const { supabase } = await requireUser();
+  const { supabase, userId } = await requireUser();
   const { data: campaigns, error } = await supabase
     .from("campaigns")
     .select("id, name, status, leads(count)")
@@ -24,18 +26,22 @@ export default async function CampaignsPage() {
           New campaign
         </Link>
       </div>
+      <Unfinished userId={userId} />
       <Card>
         {campaigns.length === 0 ? (
-          <p className="text-muted">No campaigns yet. Start one from a spreadsheet of leads.</p>
+          <p className="text-muted">No campaigns created yet.</p>
         ) : (
           <ul className="-my-3 divide-y divide-line">
             {campaigns.map((c) => (
               <li key={c.id}>
-                <Link href={`/campaigns/${c.id}`} className="flex items-baseline justify-between gap-4 py-4 hover:underline">
-                  <span className="min-w-0 truncate font-medium">{c.name}</span>
-                  <span className="whitespace-nowrap text-sm capitalize text-muted">
-                    {c.status} · {c.leads[0]?.count ?? 0}
+                <Link href={`/campaigns/${c.id}`} className="group flex items-center justify-between gap-4 py-4">
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium group-hover:underline">{c.name}</span>
+                    <span className="text-sm text-muted">
+                      {c.leads[0]?.count ?? 0} {c.leads[0]?.count === 1 ? "lead" : "leads"}
+                    </span>
                   </span>
+                  <CampaignStatus status={c.status} />
                 </Link>
               </li>
             ))}

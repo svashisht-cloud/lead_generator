@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/action-form";
+import { CampaignStatus } from "@/components/campaign-status";
 import { EmailPreview } from "@/components/email-preview";
 import { LeadTable, type LeadStatus } from "@/components/lead-table";
-import { Card } from "@/components/ui";
+import { Card, Notice } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { loadLeads } from "@/lib/campaign-data";
 import { deleteDraft } from "../actions";
@@ -14,8 +15,9 @@ export const maxDuration = 60;
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export default async function CampaignPage({ params }: PageProps<"/campaigns/[id]">) {
+export default async function CampaignPage({ params, searchParams }: PageProps<"/campaigns/[id]">) {
   const { id } = await params;
+  const { created, saved } = await searchParams;
   const { supabase } = await requireUser();
   const { data: c } = await supabase.from("campaigns").select("*, mailboxes(*)").eq("id", id).maybeSingle();
   if (!c?.mailboxes) notFound();
@@ -41,7 +43,6 @@ export default async function CampaignPage({ params }: PageProps<"/campaigns/[id
   const sent = leads.filter((l) => l.status === "sent").length;
 
   const facts = [
-    ["Status", c.status],
     ["Sent", `${sent} of ${leads.length}`],
     ["From", c.mailboxes.email],
     ["Starts", c.start_date],
@@ -52,24 +53,34 @@ export default async function CampaignPage({ params }: PageProps<"/campaigns/[id
 
   return (
     <div data-wide className="grid gap-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr]">
-      <h1 className="break-words text-2xl font-semibold tracking-tight lg:col-span-2">{c.name}</h1>
+      <div className="space-y-3 lg:col-span-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 className="min-w-0 break-words text-2xl font-semibold tracking-tight">{c.name}</h1>
+          <CampaignStatus status={c.status} />
+        </div>
+        {c.status === "draft" && (created !== undefined || saved !== undefined) && (
+          <Notice kind="ok">
+            {created !== undefined ? "Campaign created." : "Changes saved."} Nobody has been emailed.
+          </Notice>
+        )}
+      </div>
       <Card>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
           {facts.map(([label, value]) => (
             <div key={label} className="contents">
               <dt className="text-muted">{label}</dt>
-              <dd className={`min-w-0 break-words ${label === "Status" ? "capitalize" : ""}`}>{value}</dd>
+              <dd className="min-w-0 break-words">{value}</dd>
             </div>
           ))}
         </dl>
         {c.status === "draft" && (
           <>
-            <p className="mt-5 text-sm text-muted">Saved as a draft. Nothing is sent, and starting isn&apos;t available yet.</p>
+            <p className="mt-5 text-sm text-muted">Nothing is sent until you start it. Starting isn&apos;t available yet.</p>
             <Link
               href={`/campaigns/${id}/edit`}
               className="mt-4 inline-flex min-h-11 items-center rounded-md border border-line px-4 text-sm font-medium hover:border-muted"
             >
-              Edit draft
+              Edit campaign
             </Link>
           </>
         )}
@@ -95,11 +106,11 @@ export default async function CampaignPage({ params }: PageProps<"/campaigns/[id
       {c.status === "draft" && (
         <Card>
           <details>
-            <summary className="cursor-pointer text-sm font-medium">Delete draft</summary>
+            <summary className="cursor-pointer text-sm font-medium">Delete campaign</summary>
             <p className="mb-2 mt-3 text-sm text-muted">
               Deletes the campaign and its leads, including any personal lines you typed.
             </p>
-            <ActionForm action={deleteDraft} submit="Delete this draft" busy="Deleting…" look="danger">
+            <ActionForm action={deleteDraft} submit="Delete this campaign" busy="Deleting…" look="danger">
               <input type="hidden" name="id" value={id} />
             </ActionForm>
           </details>

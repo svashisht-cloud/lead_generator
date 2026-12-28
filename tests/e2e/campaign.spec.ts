@@ -95,10 +95,21 @@ test("import, fix, preview, save, edit and delete a campaign", async ({ page }) 
     await go(page, /Continue to schedule/);
   });
 
+  await test.step("an uncreated campaign is listed as unfinished", async () => {
+    const list = await page.context().newPage();
+    await list.goto("/campaigns");
+    await expect(list.getByText("Not created yet")).toBeVisible();
+    await expect(list.getByText("No campaigns created yet.")).toBeVisible();
+    await list.close();
+  });
+
   await test.step("schedule and preview", async () => {
     await expect(page.getByText("2 emails, finishing around")).toBeVisible();
     await page.getByRole("switch", { name: "Lower daily limit" }).check({ force: true });
     await page.getByLabel("Emails per day from this campaign").fill("3");
+    await go(page, /Continue to review/);
+    await expect(page.getByText("This campaign isn't created yet.")).toBeVisible();
+    await expect(page.getByText("2 (4 left out)")).toBeVisible();
     const preview = page.getByRole("article", { name: "Email preview" });
     await expect(preview).toContainText("Idea for Acme, Inc");
     await expect(preview).toContainText("Loved the menu.");
@@ -108,9 +119,10 @@ test("import, fix, preview, save, edit and delete a campaign", async ({ page }) 
     await expect(preview).toContainText("Great coffee.");
     await go(page, /Send this one to myself/);
     await expect(page.getByText(`Test sent to ${box}`)).toBeVisible();
-    await page.screenshot({ path: "test-results/schedule-phone.png", fullPage: true });
-    await go(page, /Save draft with 2 leads/);
-    await expect(page).toHaveURL(/\/campaigns\/[0-9a-f-]{36}$/);
+    await page.screenshot({ path: "test-results/review-phone.png", fullPage: true });
+    await go(page, /Create campaign/);
+    await expect(page.getByText("Campaign created. Nobody has been emailed.")).toBeVisible();
+    await expect(page.getByText("Created, not started")).toBeVisible();
   });
 
   const saved = () => db.query(
@@ -134,13 +146,15 @@ test("import, fix, preview, save, edit and delete a campaign", async ({ page }) 
   });
 
   await test.step("edit", async () => {
-    await page.getByRole("link", { name: "Edit draft" }).click();
+    await page.getByRole("link", { name: "Edit campaign" }).click();
     await page.getByLabel("Campaign name").fill("Cafes 2");
     await go(page, /Continue to email/);
     await go(page, /Continue to check/);
     await expect(page.getByText("2 leads ready")).toBeVisible();
     await go(page, /Continue to schedule/);
-    await go(page, /Save draft/);
+    await go(page, /Continue to review/);
+    await go(page, /Save changes/);
+    await expect(page.getByText("Changes saved.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Cafes 2" })).toBeVisible();
     expect((await saved()).rows).toHaveLength(1);
   });
@@ -203,6 +217,7 @@ test("import, fix, preview, save, edit and delete a campaign", async ({ page }) 
     await go(page, /Continue to check/);
     await expect(page.getByText("3 leads ready")).toBeVisible();
     await go(page, /Continue to schedule/);
+    await go(page, /Continue to review/);
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await expect(page.getByRole("article")).toContainText("Hello Fox");
@@ -212,8 +227,8 @@ test("import, fix, preview, save, edit and delete a campaign", async ({ page }) 
   await test.step("delete", async () => {
     await page.goto("/campaigns");
     await page.getByRole("link", { name: /Cafes 2/ }).click();
-    await page.getByText("Delete draft", { exact: true }).click();
-    await go(page, /Delete this draft/);
-    await expect(page.getByText("No campaigns yet")).toBeVisible();
+    await page.getByText("Delete campaign", { exact: true }).click();
+    await go(page, /Delete this campaign/);
+    await expect(page.getByText("No campaigns created yet")).toBeVisible();
   });
 });
