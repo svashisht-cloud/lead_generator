@@ -1,0 +1,21 @@
+{
+  "name": "outreach-mailer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:start": "supabase start",
+    "db:stop": "supabase stop",
+    "db:reset": "supabase db reset",
+    "test": "npm run test:sql && npm run test:db",
+    "test:sql": "supabase test db",
+    "test:db": "vitest run tests/db"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1",
+    "supabase": "3.8.0",
+    "typescript": "7.1.2",
+    "vitest": "4.1.12"
+  }
+}

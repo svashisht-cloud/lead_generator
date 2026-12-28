@@ -1,0 +1,16 @@
+Subject: Quick idea for {company}
+
+Hi {first_name},
+
+{personal_line}
+
+I'm Shubh, a software engineer. I run Forte Solutions, where I build websites and AI tools for small businesses and creators.
+
+Would it help if I sent over two or three specific ideas for {company}? No cost, and no call needed.
+
+Shubh Vashisht
+Forte Solutions
+https://fortesolutions.in
+
+{postal_address}
+Not interested? Just reply "no thanks" and I won't email you again.
