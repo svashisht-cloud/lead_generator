@@ -36,6 +36,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // API routes check their own secrets, so they skip the login redirect.
-  matcher: ["/((?!api/|_next/static|_next/image|favicon.ico|icon.svg).*)"],
+  // API routes check their own secrets, and /u/ is the public unsubscribe page.
+  matcher: ["/((?!api/|u/|_next/static|_next/image|favicon.ico|icon.svg).*)"],
 };

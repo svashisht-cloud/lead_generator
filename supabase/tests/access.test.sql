@@ -1,7 +1,7 @@
 -- One user must never reach another user's data, whatever they send to the API.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(57);
+select plan(65);
 
 -- Fixtures: Ann and Bob, each with a mailbox, secret, campaign, lead, history and suppression.
 insert into auth.users (id, email) values
@@ -106,6 +106,13 @@ select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-00
 select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'), '[{"email":"d9@lead.invalid","fields":{}}]', 'aaaaaaaa-0000-0000-0000-000000000002')$$, '23514', null, 'cannot edit a campaign that has started');
 select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'), '[]')$$, '23514', null, 'a draft needs a lead');
 
+-- Starting and opting out
+select throws_ok($$select public.start_campaign((select id from public.campaigns where name = 'Edited'), 3)$$, '23514', null, 'cannot start with the wrong lead count');
+select throws_ok($$select public.start_campaign('bbbbbbbb-0000-0000-0000-000000000002', 1)$$, '23514', null, 'cannot start another user''s campaign');
+select lives_ok($$select public.start_campaign((select id from public.campaigns where name = 'Edited'), 2)$$, 'starts with the right lead count');
+select throws_ok($$select public.start_campaign((select id from public.campaigns where name = 'Edited'), 2)$$, '23514', null, 'cannot start twice');
+select throws_ok($$select public.unsubscribe(gen_random_uuid())$$, '42501', null, 'cannot call unsubscribe directly');
+
 -- Signed out -------------------------------------------------------------------
 set local role anon;
 set local request.jwt.claims = '{"role":"anon"}';
@@ -115,6 +122,10 @@ select throws_ok('select * from public.claim_due_leads()', '42501', null, 'signe
 
 select throws_ok($$select * from public.check_addresses(array['x@lead.invalid'])$$, '42501', null, 'signed out: no address checks');
 select throws_ok($$select public.save_draft('{}', '[]')$$, '42501', null, 'signed out: no saving');
+
+select throws_ok($$select public.unsubscribe(gen_random_uuid())$$, '42501', null, 'signed out: cannot call unsubscribe directly');
+select throws_ok($$select public.start_campaign(gen_random_uuid(), 1)$$, '42501', null, 'signed out: cannot start a campaign');
+select throws_ok('select * from public.send_history', '42501', null, 'signed out: no history');
 
 -- Bob's data after everything Ann tried
 reset role;

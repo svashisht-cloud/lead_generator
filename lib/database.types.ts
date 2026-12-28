@@ -152,6 +152,12 @@ isOneToOne: false
                            },
 "save_draft":
 { Args: { "p_campaign": Json,"p_id"?: string,"p_leads": Json }; Returns: string
+                           },
+"start_campaign":
+{ Args: { "p_campaign": string,"p_expected": number }; Returns: undefined
+                           },
+"unsubscribe":
+{ Args: { "p_token": string }; Returns: boolean
                            }
           }
           Enums: {

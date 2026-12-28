@@ -9,6 +9,6 @@ export default defineConfig({
     command: "npm run build && npx next start -p 3100",
     url: "http://localhost:3100/login",
     timeout: 180_000,
-    env: { SMTP_FAKE: "1" },
+    env: { SMTP_FAKE: "1", APP_URL: "http://localhost:3100", CRON_SECRET: "e2e-only-secret-that-is-long-enough" },
   },
 });

@@ -6,6 +6,10 @@ export type Mail = {
   to: string;
   subject: string;
   text: string;
+  messageId?: string;
+  headers?: Record<string, string>;
+  /** Give up after this. By then the message may already have gone. */
+  signal?: AbortSignal;
 };
 
 export interface MailTransport {
@@ -14,7 +18,9 @@ export interface MailTransport {
   close(): void;
 }
 
-export function openTransport(email: string, password: string): MailTransport {
+export type OpenTransport = (email: string, password: string) => MailTransport;
+
+export const openTransport: OpenTransport = (email, password) => {
   // Never honoured on Vercel, so production can't silently pretend to send.
   if (process.env.SMTP_FAKE === "1" && !process.env.VERCEL) return fakeTransport(password);
   return nodemailer.createTransport({
@@ -28,7 +34,7 @@ export function openTransport(email: string, password: string): MailTransport {
     disableFileAccess: true,
     disableUrlAccess: true,
   });
-}
+};
 
 function fakeTransport(password: string): MailTransport {
   const login = async () => {
@@ -38,8 +44,12 @@ function fakeTransport(password: string): MailTransport {
     verify: login,
     async sendMail(mail) {
       await login();
+      // For trying out the other results: refused@... and timeout@...
+      if (mail.to.startsWith("refused"))
+        throw Object.assign(new Error("550 No such user"), { code: "EENVELOPE", command: "RCPT TO", responseCode: 550 });
+      if (mail.to.startsWith("timeout")) throw Object.assign(new Error("Timeout"), { code: "ETIMEDOUT", command: "CONN" });
       console.log(`[fake smtp] to ${mail.to}: ${mail.subject}`);
-      return { messageId: `<fake-${Date.now()}@localhost>` };
+      return { messageId: mail.messageId ?? `<fake-${Date.now()}@localhost>` };
     },
     close() {},
   };

@@ -8,7 +8,7 @@ import { LeadTable, type LeadStatus } from "@/components/lead-table";
 import { Card, Notice } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { loadLeads } from "@/lib/campaign-data";
-import { deleteDraft } from "../actions";
+import { deleteDraft, setCampaignPaused, startCampaign } from "../actions";
 
 export const metadata: Metadata = { title: "Campaign" };
 export const maxDuration = 60;
@@ -42,7 +42,13 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
   });
   const sent = leads.filter((l) => l.status === "sent").length;
 
+  const { next_send_at: nextSend, paused: mailboxPaused, last_error: mailboxError } = c.mailboxes;
+  const waiting = c.status === "active" && pending.length > 0 && !mailboxPaused;
+
   const facts = [
+    ...(waiting
+      ? [["Next email", !nextSend || new Date(nextSend) <= new Date() ? "Within 5 minutes" : `Around ${clock.format(new Date(nextSend))}`]]
+      : []),
     ["Sent", `${sent} of ${leads.length}`],
     ["From", c.mailboxes.email],
     ["Starts", c.start_date],
@@ -63,6 +69,12 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
             {created !== undefined ? "Campaign created." : "Changes saved."} Nobody has been emailed.
           </Notice>
         )}
+        {mailboxPaused && c.status === "active" && (
+          <Notice kind="error">
+            Sending has stopped because your mailbox is paused. {mailboxError}{" "}
+            <Link href="/mailbox" className="underline">Open Mailbox</Link>
+          </Notice>
+        )}
       </div>
       <Card>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
@@ -73,9 +85,37 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
             </div>
           ))}
         </dl>
+        {(c.status === "active" || c.status === "paused") && (
+          <div className="mt-5">
+            <ActionForm
+              action={setCampaignPaused}
+              submit={c.status === "active" ? "Pause campaign" : "Resume campaign"}
+              busy="Saving…"
+              look={c.status === "active" ? "secondary" : "primary"}
+            >
+              <input type="hidden" name="id" value={id} />
+              <input type="hidden" name="pause" value={String(c.status === "active")} />
+            </ActionForm>
+          </div>
+        )}
         {c.status === "draft" && (
           <>
-            <p className="mt-5 text-sm text-muted">Nothing is sent until you start it. Starting isn&apos;t available yet.</p>
+            <details className="mt-5 rounded-md border border-line p-4">
+              <summary className="cursor-pointer text-sm font-medium">Start sending</summary>
+              <p className="mb-4 mt-3 text-sm text-muted">
+                This emails {pending.length === 1 ? "1 real person" : `${pending.length} real people`} from{" "}
+                {c.mailboxes.email}, spread over your sending hours. You can pause at any time, but emails already sent
+                can&apos;t be undone.
+              </p>
+              <ActionForm
+                action={startCampaign}
+                submit={`Yes, email ${pending.length} ${pending.length === 1 ? "lead" : "leads"}`}
+                busy="Starting…"
+              >
+                <input type="hidden" name="id" value={id} />
+                <input type="hidden" name="leads" value={pending.length} />
+              </ActionForm>
+            </details>
             <Link
               href={`/campaigns/${id}/edit`}
               className="mt-4 inline-flex min-h-11 items-center rounded-md border border-line px-4 text-sm font-medium hover:border-muted"

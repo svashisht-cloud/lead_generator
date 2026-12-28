@@ -2,6 +2,8 @@ import path from "node:path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // The database tests share one local database.
+  test: { fileParallelism: false },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname),

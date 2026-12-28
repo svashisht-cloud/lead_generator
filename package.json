@@ -17,7 +17,8 @@
     "test:sql": "supabase test db",
     "test:db": "vitest run tests/db",
     "test:unit": "vitest run tests/unit",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "cron:local": "node --env-file=.env.local scripts/cron-local.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
@@ -28,9 +29,11 @@
     "@types/pg": "8.23.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "@types/smtp-server": "3.5.13",
     "eslint": "10.17.0",
     "eslint-config-next": "16.5.3",
     "pg": "8.23.1",
+    "smtp-server": "3.21.12",
     "supabase": "3.8.0",
     "tailwindcss": "4.3.3",
     "typescript": "5.9.3",

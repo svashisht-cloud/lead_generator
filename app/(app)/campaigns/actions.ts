@@ -12,6 +12,7 @@ import {
 import { fetchSheet } from "@/lib/google-sheet";
 import type { Schedule } from "@/lib/schedule";
 import { sendToSelf } from "@/lib/send-to-self";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export type CampaignInput = {
   name: string;
@@ -126,6 +127,44 @@ export async function sendPreview(mailboxId: string, template: Template, lead: L
     return { error: "This email has a blank in it. Fix it first." };
   }
   return sendToSelf(mailbox, mail);
+}
+
+/** `leads` is the count shown on the button. If it has changed, nothing starts. */
+export async function startCampaign(_: FormState, data: FormData): Promise<FormState> {
+  const { supabase } = await requireUser();
+  const id = str(data.get("id"));
+  const { data: campaign } = await supabase
+    .from("campaigns").select("id, mailboxes(id, paused, postal_address)").eq("id", id).maybeSingle();
+  if (!campaign?.mailboxes) return { error: "That campaign wasn't found. Reload the page." };
+  const { mailboxes: mailbox } = campaign;
+  const { data: secret } = await createAdminClient()
+    .from("mailbox_secrets").select("mailbox_id").eq("mailbox_id", mailbox.id).maybeSingle();
+  if (!secret) return { error: "Your mailbox is disconnected. Enter its password on the Mailbox page first." };
+  if (mailbox.paused) return { error: "Your mailbox is paused. Resume it on the Mailbox page first." };
+  if (/to be added/i.test(mailbox.postal_address))
+    return { error: "Add your real postal address on the Mailbox page first. It's in every email." };
+
+  const { error } = await supabase.rpc("start_campaign", {
+    p_campaign: id,
+    p_expected: Number(data.get("leads")) || 0,
+  });
+  if (error) return { error: "It wasn't started, because something changed. Reload the page and check the lead count." };
+  revalidatePath("/campaigns", "layout");
+  redirect(`/campaigns/${id}`);
+}
+
+export async function setCampaignPaused(_: FormState, data: FormData): Promise<FormState> {
+  const { supabase } = await requireUser();
+  const pause = data.get("pause") === "true";
+  const { data: changed, error } = await supabase
+    .from("campaigns")
+    .update({ status: pause ? "paused" : "active" })
+    .eq("id", str(data.get("id")))
+    .eq("status", pause ? "active" : "paused")
+    .select("id");
+  if (error || !changed.length) return { error: "That didn't work. Reload the page and try again." };
+  revalidatePath("/campaigns", "layout");
+  return {};
 }
 
 export async function deleteDraft(_: FormState, data: FormData): Promise<FormState> {
