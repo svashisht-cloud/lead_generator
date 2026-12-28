@@ -17,3 +17,7 @@ lead-mailer/do_not_contact.txt
 
 supabase/.temp/
 supabase/.branches/
+next-env.d.ts
+playwright-report/
+test-results/
+.vercel

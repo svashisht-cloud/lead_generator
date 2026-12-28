@@ -7,6 +7,7 @@ const admin = new pg.Pool({ connectionString: url, max: 5 });
 // Same database role the send route will use.
 const server = new pg.Pool({ connectionString: url, max: 25, options: "-c role=service_role" });
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
 const q = async (text: string, values: unknown[] = []): Promise<Row[]> => (await admin.query(text, values)).rows;
 const one = async (text: string, values: unknown[] = []) => (await q(text, values))[0];
