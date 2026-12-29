@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import pg from "pg";
 
@@ -83,4 +84,40 @@ test("start, send, pause and unsubscribe", async ({ page, browser, request }) =>
   expect(await optedOut()).toBe(1);
   await visitor.goto("/u/not-a-token");
   await expect(visitor.getByText("This link isn't valid")).toBeVisible();
+
+  // Replies, export and the suppression list
+  await page.reload();
+  await expect(page.getByRole("row", { name: /one@go/ })).toContainText("Unsubscribed");
+  await page.getByRole("button", { name: "Mark timeout@go.test as replied" }).click();
+  await page.getByRole("button", { name: "Yes, replied" }).click();
+  await expect(page.getByRole("row", { name: /timeout@go/ })).toContainText("Replied");
+  await expect(page.getByRole("button", { name: /Mark last@go/ })).toHaveCount(0);
+
+  await db.query("update leads set fields = '{\"first_name\":\"=1+1\"}' where email = 'last@go.test' and user_id = $1", [userId]);
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Export CSV" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("go.csv");
+  const csv = await readFile(await download.path(), "utf8");
+  expect(csv).toContain("email,first_name,Status,");
+  expect(csv).toMatch(/timeout@go\.test,Al,Replied,\d{4}-\d\d-\d\d \d\d:\d\d/);
+  expect(csv).toContain(`last@go.test,"'=1+1",Not sent yet,,`);
+  expect((await visitor.request.get(`/campaigns/${id}/export`, { maxRedirects: 0 })).status()).toBe(307);
+
+  await page.getByRole("link", { name: "Suppressed" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "timeout@go.test" })).toContainText("Replied");
+  await page.getByLabel("Add email addresses").fill("not-an@address");
+  await page.getByRole("button", { name: "Add to list" }).click();
+  await expect(page.getByText("isn't a valid email address")).toBeVisible();
+  await page.getByLabel("Add email addresses").fill("LAST@go.test, one@go.test");
+  await page.getByRole("button", { name: "Add to list" }).click();
+  await expect(page.getByText("1 added. 1 already on the list.")).toBeVisible();
+  await page.getByLabel("Search emails").fill("last@");
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await page.goto("/suppressions?page=9");
+  await expect(page.getByText("Back to the first page")).toBeVisible();
+  // Adding someone also stops their waiting email.
+  await page.goto(`/campaigns/${id}`);
+  await expect(page.getByRole("row", { name: /last@go/ })).toContainText("Skipped");
 });

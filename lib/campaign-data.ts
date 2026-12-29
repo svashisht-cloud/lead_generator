@@ -1,4 +1,5 @@
 import "server-only";
+import { shownStatus, type SendStatus } from "@/lib/lead-status";
 import { localNow, type Queue } from "@/lib/schedule";
 import type { createClient } from "@/lib/supabase/server";
 
@@ -53,6 +54,18 @@ export async function loadMailboxes(supabase: Client): Promise<MailboxOption[]> 
 export async function loadLeads(supabase: Client, campaignId: string) {
   const page = 1000;
   const leads = [];
+  const reasons = new Map<string, string>();
+  for (let from = 0; ; from += page) {
+    const { data, error } = await supabase
+      .from("suppressions")
+      .select("email, reason")
+      .in("reason", ["replied", "unsubscribed"])
+      .order("email")
+      .range(from, from + page - 1);
+    if (error) throw new Error("Could not load replies");
+    for (const { email, reason } of data) reasons.set(email, reason);
+    if (data.length < page) break;
+  }
   for (let from = 0; ; from += page) {
     const { data, error } = await supabase
       .from("leads")
@@ -61,7 +74,13 @@ export async function loadLeads(supabase: Client, campaignId: string) {
       .order("position")
       .range(from, from + page - 1);
     if (error) throw new Error("Could not load leads");
-    leads.push(...data.map((l) => ({ ...l, fields: l.fields as Record<string, string> })));
+    leads.push(
+      ...data.map((l) => {
+        const shown = shownStatus(l.status as SendStatus, reasons.get(l.email));
+        // A reply settles any doubt about whether the email arrived.
+        return { ...l, fields: l.fields as Record<string, string>, shown, error: shown === "replied" ? null : l.error };
+      }),
+    );
     if (data.length < page) return leads;
   }
 }

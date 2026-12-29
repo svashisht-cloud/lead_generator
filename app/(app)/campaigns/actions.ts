@@ -167,6 +167,19 @@ export async function setCampaignPaused(_: FormState, data: FormData): Promise<F
   return {};
 }
 
+/** Puts the lead on the suppression list, which is also what marks them as replied. */
+export async function markReplied(_: FormState, data: FormData): Promise<FormState> {
+  const { supabase } = await requireUser();
+  const { data: lead } = await supabase
+    .from("leads").select("email").eq("id", str(data.get("lead"))).in("status", ["sent", "unknown"]).maybeSingle();
+  if (!lead) return { error: "Reload the page and try again." };
+  const { error } = await supabase
+    .from("suppressions").upsert({ email: lead.email, reason: "replied" }, { ignoreDuplicates: true });
+  if (error) return { error: "Couldn't save. Try again." };
+  revalidatePath("/", "layout");
+  return {};
+}
+
 export async function deleteDraft(_: FormState, data: FormData): Promise<FormState> {
   const { supabase } = await requireUser();
   const { data: gone, error } = await supabase

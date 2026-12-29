@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/action-form";
 import { CampaignStatus } from "@/components/campaign-status";
 import { EmailPreview } from "@/components/email-preview";
-import { LeadTable, type LeadStatus } from "@/components/lead-table";
+import { LeadTable } from "@/components/lead-table";
 import { Card, Notice } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { loadLeads } from "@/lib/campaign-data";
@@ -35,12 +35,13 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
       email: l.email,
       name: [l.fields.first_name, l.fields.last_name].filter(Boolean).join(" "),
       company: l.fields.company ?? "",
-      status: l.status as LeadStatus,
+      status: l.shown,
       when: at ? clock.format(new Date(at)) : "",
       note: l.error ?? "",
     };
   });
   const sent = leads.filter((l) => l.status === "sent").length;
+  const count = (shown: string) => leads.filter((l) => l.shown === shown).length;
 
   const { next_send_at: nextSend, paused: mailboxPaused, last_error: mailboxError } = c.mailboxes;
   const waiting = c.status === "active" && pending.length > 0 && !mailboxPaused;
@@ -50,6 +51,8 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
       ? [["Next email", !nextSend || new Date(nextSend) <= new Date() ? "Within 5 minutes" : `Around ${clock.format(new Date(nextSend))}`]]
       : []),
     ["Sent", `${sent} of ${leads.length}`],
+    ...(count("replied") ? [["Replied", String(count("replied"))]] : []),
+    ...(count("unsubscribed") ? [["Unsubscribed", String(count("unsubscribed"))]] : []),
     ["From", c.mailboxes.email],
     ["Starts", c.start_date],
     ["Sends", `${c.sending_days.map((d) => DAYS[d - 1]).join(", ")}, ${c.start_time.slice(0, 5)} to ${c.end_time.slice(0, 5)}`],
@@ -128,7 +131,13 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
       {/* Second on a phone, right-hand column on a wide screen. */}
       <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-2">
         <Card>
-          <h2 className="mb-4 text-lg font-semibold">Leads</h2>
+          <div className="mb-4 flex items-center justify-between gap-4">
+            <h2 className="text-lg font-semibold">Leads</h2>
+            {/* A plain link: this is a file, not a page. */}
+            <a href={`/campaigns/${id}/export`} download className="py-2 text-sm font-medium underline underline-offset-2">
+              Export CSV
+            </a>
+          </div>
           <LeadTable leads={rows} />
         </Card>
       </div>

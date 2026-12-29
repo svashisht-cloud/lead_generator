@@ -169,7 +169,7 @@ const PERSONAL_DOMAINS = new Set(
 );
 
 const TAKEN: Record<Taken, string> = {
-  suppressed: "On your do-not-contact list",
+  suppressed: "On your suppression list",
   contacted: "Already emailed",
   in_campaign: "Already in another campaign",
 };

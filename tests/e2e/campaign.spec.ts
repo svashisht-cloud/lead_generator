@@ -78,7 +78,7 @@ test("import, fix, preview, save, edit and delete a campaign", async ({ page }) 
   await test.step("check", async () => {
     await expect(page.getByText("2 leads ready")).toBeVisible();
     await expect(page.getByText("Already have someone at acme.test")).toBeVisible();
-    await expect(page.getByText("On your do-not-contact list")).toBeVisible();
+    await expect(page.getByText("On your suppression list")).toBeVisible();
     await expect(page.getByText("Invalid email address")).toBeVisible();
     await page.getByLabel("personal_line for bo@beta.test").fill("Great coffee.");
     await page.getByRole("switch", { name: "Skip shared inboxes" }).check({ force: true });

@@ -52,7 +52,7 @@ test("finds problems in the email", () => {
 test("explains why each lead is left out", () => {
   const taken = new Map<string, Taken>([["s@x.co", "suppressed"], ["c@x.co", "contacted"], ["i@x.co", "in_campaign"]]);
   expect(problems([lead("ok@x.co"), lead("ok@x.co"), lead("nope"), lead(""), lead("s@x.co"), lead("c@x.co"), lead("i@x.co"), lead("b@x.co", { company: " " })], {}, taken))
-    .toEqual([null, "Duplicate in this list", "Invalid email address", "No email address", "On your do-not-contact list", "Already emailed", "Already in another campaign", "Missing company"]);
+    .toEqual([null, "Duplicate in this list", "Invalid email address", "No email address", "On your suppression list", "Already emailed", "Already in another campaign", "Missing company"]);
 });
 
 test("shared inbox and one-per-company options", () => {

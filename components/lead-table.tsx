@@ -1,9 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { MarkReplied } from "@/app/(app)/campaigns/mark-replied";
+import { LEAD_LABELS, type LeadStatus } from "@/lib/lead-status";
 import { Button } from "./ui";
 
-export type LeadStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "skipped";
 export type LeadRow = {
   id: string;
   email: string;
@@ -15,15 +16,17 @@ export type LeadRow = {
   note: string;
 };
 
-const STATUS: Record<LeadStatus, { label: string; style: string }> = {
-  sent: { label: "Sent", style: "bg-ok-soft text-ok" },
-  pending: { label: "Not sent yet", style: "border border-line text-muted" },
-  sending: { label: "Sending", style: "border border-accent text-accent" },
-  failed: { label: "Failed", style: "bg-danger-soft text-danger" },
-  unknown: { label: "Check by hand", style: "bg-danger-soft text-danger" },
-  skipped: { label: "Skipped", style: "border border-line text-muted" },
+const STYLE: Record<LeadStatus, string> = {
+  replied: "bg-accent text-accent-ink",
+  sent: "bg-ok-soft text-ok",
+  pending: "border border-line text-muted",
+  sending: "border border-accent text-accent",
+  failed: "bg-danger-soft text-danger",
+  unknown: "bg-danger-soft text-danger",
+  unsubscribed: "border border-line text-muted",
+  skipped: "border border-line text-muted",
 };
-const ORDER = Object.keys(STATUS) as LeadStatus[];
+const ORDER = Object.keys(LEAD_LABELS) as LeadStatus[];
 const PAGE = 25;
 
 export function LeadTable({ leads }: { leads: LeadRow[] }) {
@@ -57,7 +60,7 @@ export function LeadTable({ leads }: { leads: LeadRow[] }) {
             onClick={() => choose(id)}
             className="min-h-10 rounded-md border border-line px-3 text-sm hover:border-muted aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-accent-ink"
           >
-            {id === "all" ? "All" : STATUS[id].label} <span className="tabular-nums">{id === "all" ? leads.length : counts.get(id)}</span>
+            {id === "all" ? "All" : LEAD_LABELS[id]} <span className="tabular-nums">{id === "all" ? leads.length : counts.get(id)}</span>
           </button>
         ))}
       </div>
@@ -82,10 +85,13 @@ export function LeadTable({ leads }: { leads: LeadRow[] }) {
               </td>
               <td className="hidden break-words py-3 pr-3 sm:table-cell">{lead.company}</td>
               <td className="py-3">
-                <span className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ${STATUS[lead.status].style}`}>
-                  {STATUS[lead.status].label}
+                <span className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ${STYLE[lead.status]}`}>
+                  {LEAD_LABELS[lead.status]}
                 </span>
                 {lead.when && <span className="mt-1 block text-xs text-muted">{lead.when}</span>}
+                {(lead.status === "sent" || lead.status === "unknown") && (
+                  <MarkReplied leadId={lead.id} email={lead.email} />
+                )}
               </td>
             </tr>
           ))}
