@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { EmailPreview } from "@/components/email-preview";
 import { Button, Card, Field, Input, Notice, Select, Textarea, Toggle } from "@/components/ui";
 import {
@@ -609,7 +610,10 @@ function ManualLeads({ draft, change }: StepProps) {
 
 function EmailStep({ draft, change }: StepProps) {
   const { template, options, columns } = draft;
+  const subject = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLTextAreaElement>(null);
+  // The box used last is where the placeholder buttons insert.
+  const [target, setTarget] = useState<"subject" | "body">("body");
   const available = [
     ...new Set([
       ...columns.filter((c) => c && c !== "email" && c !== "personal_line"),
@@ -618,15 +622,15 @@ function EmailStep({ draft, change }: StepProps) {
   ];
 
   function insert(name: string) {
-    const el = body.current;
-    const at = el?.selectionStart ?? template.body.length;
+    const el = target === "subject" ? subject.current : body.current;
+    const text = template[target];
+    const at = el?.selectionStart ?? text.length;
     const end = el?.selectionEnd ?? at;
     const token = `{${name}}`;
-    change({ template: { ...template, body: template.body.slice(0, at) + token + template.body.slice(end) } });
-    requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(at + token.length, at + token.length);
-    });
+    // Update the box right away, so the cursor can go straight back to where it was.
+    flushSync(() => change({ template: { ...template, [target]: text.slice(0, at) + token + text.slice(end) } }));
+    el?.focus();
+    el?.setSelectionRange(at + token.length, at + token.length);
   }
 
   return (
@@ -634,6 +638,8 @@ function EmailStep({ draft, change }: StepProps) {
       <div className="space-y-4">
         <Field label="Subject">
           <Input
+            ref={subject}
+            onFocus={() => setTarget("subject")}
             value={template.subject}
             placeholder="Quick idea for {company}"
             onChange={(e) => change({ template: { ...template, subject: e.target.value } })}
@@ -642,6 +648,7 @@ function EmailStep({ draft, change }: StepProps) {
         <Field label="Email">
           <Textarea
             ref={body}
+            onFocus={() => setTarget("body")}
             rows={12}
             value={template.body}
             placeholder={"Hi {first_name},\n\n…"}
@@ -649,7 +656,7 @@ function EmailStep({ draft, change }: StepProps) {
           />
         </Field>
         <div>
-          <p className="mb-2 text-sm text-muted">Tap to insert into the email:</p>
+          <p className="mb-2 text-sm text-muted">Tap to insert into the {target === "subject" ? "subject" : "email"}:</p>
           <div className="flex flex-wrap gap-2">
             {available.map((name) => (
               <button

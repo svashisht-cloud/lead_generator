@@ -65,7 +65,17 @@ test("import, fix, preview, save, edit and delete a campaign", async ({ page }) 
   });
 
   await test.step("email", async () => {
-    await page.getByLabel("Subject").fill("Idea for {company}");
+    // The buttons insert into whichever box was used last, at the cursor.
+    await page.getByLabel("Subject").fill("Idea for ");
+    await expect(page.getByText("Tap to insert into the subject:")).toBeVisible();
+    await page.getByRole("button", { name: "{company}" }).click();
+    await expect(page.getByLabel("Subject")).toHaveValue("Idea for {company}");
+    await expect(page.locator("textarea")).not.toHaveValue(/company/);
+    await page.locator("textarea").fill("Hi ");
+    await expect(page.getByText("Tap to insert into the email:")).toBeVisible();
+    await page.getByRole("button", { name: "{first_name}" }).click();
+    await expect(page.locator("textarea")).toHaveValue("Hi {first_name}");
+    await expect(page.getByLabel("Subject")).toHaveValue("Idea for {company}");
     await page.locator("textarea").fill("Hi {first name},\n\n");
     await go(page, /Continue to check/);
     await expect(page.getByText("Add {personal_line}")).toBeVisible();
