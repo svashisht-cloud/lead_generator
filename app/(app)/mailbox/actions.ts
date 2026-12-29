@@ -16,6 +16,7 @@ function readSettings(data: FormData) {
   const settings = {
     from_name: text(data, "from_name"),
     postal_address: text(data, "postal_address"),
+    unsubscribe_text: text(data, "unsubscribe_text"),
     timezone: text(data, "timezone"),
     daily_cap: Number(text(data, "daily_cap")),
   };
@@ -23,6 +24,9 @@ function readSettings(data: FormData) {
   if (!settings.from_name) error = "Enter the name people will see.";
   else if (/[\r\n]/.test(settings.from_name)) error = "The name must be on one line.";
   else if (!settings.postal_address) error = "Enter a postal address. It's required in every email.";
+  else if (!settings.unsubscribe_text) error = "Enter the words before the unsubscribe link.";
+  else if (/[\r\n{}]/.test(settings.unsubscribe_text) || settings.unsubscribe_text.length > 200)
+    error = "The unsubscribe wording must be one line of up to 200 characters, without placeholders.";
   else if (!Number.isInteger(settings.daily_cap) || settings.daily_cap < 1 || settings.daily_cap > 100)
     error = "The daily limit must be between 1 and 100.";
   return { settings, error };

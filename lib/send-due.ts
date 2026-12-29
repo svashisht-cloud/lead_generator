@@ -43,6 +43,13 @@ export async function sendDue(openTransport: OpenTransport = realTransport) {
 
   async function attempt(claim: Claim): Promise<{ outcome: Outcome; error: string | null; messageId?: string }> {
     const token = claim.unsubscribe_token;
+    const { data: mailbox, error: loadError } = await admin
+      .from("mailboxes")
+      .select("unsubscribe_text, mailbox_secrets(encrypted_password)")
+      .eq("id", claim.mailbox_id)
+      .single();
+    if (loadError) return { outcome: "not_sent", error: "The mailbox settings couldn't be loaded." };
+
     let mail: Mail;
     try {
       mail = {
@@ -51,7 +58,11 @@ export async function sendDue(openTransport: OpenTransport = realTransport) {
         ...renderEmail(
           { subject: claim.subject, body: claim.body },
           { email: claim.lead_email, fields: claim.fields as Fields },
-          { postalAddress: claim.postal_address, unsubscribeUrl: `${appUrl}/u/${token}` },
+          {
+            postalAddress: claim.postal_address,
+            unsubscribeText: mailbox.unsubscribe_text,
+            unsubscribeUrl: `${appUrl}/u/${token}`,
+          },
         ),
         messageId: `<${claim.claim_id}@${claim.mailbox_email.split("@")[1]}>`,
         headers: {
@@ -65,9 +76,7 @@ export async function sendDue(openTransport: OpenTransport = realTransport) {
 
     let password: string;
     try {
-      const { data } = await admin
-        .from("mailbox_secrets").select("encrypted_password").eq("mailbox_id", claim.mailbox_id).single();
-      password = decryptPassword(data!.encrypted_password, claim.mailbox_id);
+      password = decryptPassword(mailbox.mailbox_secrets!.encrypted_password, claim.mailbox_id);
     } catch {
       return { outcome: "auth_failed", error: "The saved mailbox password can't be read. Enter it again." };
     }

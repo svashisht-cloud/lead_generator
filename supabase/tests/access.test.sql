@@ -1,7 +1,7 @@
 -- One user must never reach another user's data, whatever they send to the API.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(65);
+select plan(67);
 
 -- Fixtures: Ann and Bob, each with a mailbox, secret, campaign, lead, history and suppression.
 insert into auth.users (id, email) values
@@ -79,6 +79,8 @@ select lives_ok($$insert into public.leads (campaign_id, email) values ('aaaaaaa
 select lives_ok($$insert into public.suppressions (email) values ('X@lead.invalid')$$, 'can add a suppression');
 select is((select status from public.leads where email = 'x@lead.invalid'), 'skipped', 'suppressing skips the pending lead');
 select lives_ok($$update public.mailboxes set daily_cap = 5$$, 'can change the cap');
+select lives_ok($$update public.mailboxes set unsubscribe_text = 'Stop:'$$, 'can change the unsubscribe wording');
+select throws_ok($$update public.mailboxes set unsubscribe_text = ' '$$, '23514', null, 'cannot blank the unsubscribe wording');
 select throws_ok($$update public.mailboxes set timezone = 'Mars/Base'$$, '23514', null, 'rejects an unknown timezone');
 select lives_ok($$update public.campaigns set status = 'active'$$, 'can start a campaign');
 select throws_ok($$insert into public.leads (campaign_id, email) values ('aaaaaaaa-0000-0000-0000-000000000002', 'late@lead.invalid')$$, '23514', null, 'cannot add leads after starting');

@@ -119,12 +119,17 @@ function fill(text: string, lead: Lead, oneLine = false): string {
   });
 }
 
-export function renderEmail(template: Template, lead: Lead, footer: { postalAddress: string; unsubscribeUrl: string }) {
+/** The same as the database's default. */
+export const DEFAULT_UNSUBSCRIBE_TEXT = "Don't want emails from me? Unsubscribe:";
+
+export type Footer = { postalAddress: string; unsubscribeText: string; unsubscribeUrl: string };
+
+export function renderEmail(template: Template, lead: Lead, footer: Footer) {
   return {
     subject: fill(template.subject.trim(), lead, true),
     text:
       `${fill(template.body.replace(/\r\n/g, "\n").trim(), lead)}\n\n--\n${footer.postalAddress.trim()}\n` +
-      `Don't want emails from me? Unsubscribe: ${footer.unsubscribeUrl}\n`,
+      `${footer.unsubscribeText.trim()} ${footer.unsubscribeUrl}\n`,
   };
 }
 

@@ -103,6 +103,22 @@ test("invite, connect a mailbox, test it, and keep it private", async ({ page, b
     expect(html).not.toContain(rows[0].encrypted_password);
   });
 
+  await test.step("change the unsubscribe wording", async () => {
+    await page.getByText("Settings", { exact: true }).click();
+    const wording = page.getByLabel("Unsubscribe wording").first();
+    await expect(wording).toHaveValue("Don't want emails from me? Unsubscribe:");
+    await wording.fill("Hi {first_name}, stop:");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText("without placeholders")).toBeVisible();
+    await wording.fill("Not interested? Unsubscribe here:");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText("Settings saved.")).toBeVisible();
+    await page.reload();
+    await page.getByText("Settings", { exact: true }).click();
+    await expect(wording).toHaveValue("Not interested? Unsubscribe here:");
+    await page.getByText("Settings", { exact: true }).click(); // closed again for the next step
+  });
+
   await test.step("test email goes only to the mailbox itself", async () => {
     await page.getByRole("button", { name: "Send a test to myself" }).click();
     await expect(page.getByText(`Test sent to ${box}`)).toBeVisible();

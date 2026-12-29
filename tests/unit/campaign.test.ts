@@ -3,7 +3,7 @@ import { appendRows, checkLeads, guessColumns, renderEmail, templateProblems, to
 
 const OFF = { personalLine: false, skipSharedInboxes: false, onePerCompany: false };
 const T = { subject: "Quick idea for {company}", body: "Hi {first_name},\n\nBye" };
-const footer = { postalAddress: "1 Test St", unsubscribeUrl: "https://x.test/u/1" };
+const footer = { postalAddress: "1 Test St", unsubscribeText: "Stop these:", unsubscribeUrl: "https://x.test/u/1" };
 const lead = (email: string, fields = {}) => ({ email, fields: { first_name: "Sam", company: "Acme", ...fields } });
 const problems = (leads: ReturnType<typeof lead>[], options = {}, taken = new Map<string, Taken>()) =>
   checkLeads(leads, T, { ...OFF, ...options }, taken).map((l) => l.problem);

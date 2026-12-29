@@ -121,6 +121,7 @@ export async function sendPreview(mailboxId: string, template: Template, lead: L
   try {
     mail = renderEmail(cleanTemplate(template), cleanLead(lead), {
       postalAddress: mailbox.postal_address,
+      unsubscribeText: mailbox.unsubscribe_text,
       unsubscribeUrl: `https://${host}/u/sample`,
     });
   } catch {

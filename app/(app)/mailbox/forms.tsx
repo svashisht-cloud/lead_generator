@@ -3,9 +3,10 @@
 import { useSyncExternalStore } from "react";
 import { ActionForm } from "@/components/action-form";
 import { Field, Input, Select, Textarea } from "@/components/ui";
+import { DEFAULT_UNSUBSCRIBE_TEXT } from "@/lib/campaign";
 import * as actions from "./actions";
 
-type Settings = { from_name: string; postal_address: string; timezone: string; daily_cap: number };
+type Settings = { from_name: string; postal_address: string; unsubscribe_text: string; timezone: string; daily_cap: number };
 
 const noChanges = () => () => {};
 const browserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -32,6 +33,14 @@ function SettingsFields({
           rows={2}
           required
           defaultValue={values.postal_address ?? saved?.postal_address}
+        />
+      </Field>
+      <Field label="Unsubscribe wording" hint="Say clearly how to stop your emails. Each person's own link is added after it.">
+        <Input
+          name="unsubscribe_text"
+          maxLength={200}
+          required
+          defaultValue={values.unsubscribe_text ?? saved?.unsubscribe_text ?? DEFAULT_UNSUBSCRIBE_TEXT}
         />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">

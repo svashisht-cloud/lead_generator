@@ -13,7 +13,7 @@ export function EmailPreview({
 }: {
   leads: Lead[];
   template: Template;
-  mailbox: { id: string; email: string; postalAddress: string };
+  mailbox: { id: string; email: string; postalAddress: string; unsubscribeText: string };
 }) {
   const [index, setIndex] = useState(0);
   const [result, setResult] = useState<{ ok?: string; error?: string }>({});
@@ -26,6 +26,7 @@ export function EmailPreview({
   try {
     mail = renderEmail(template, lead, {
       postalAddress: mailbox.postalAddress,
+      unsubscribeText: mailbox.unsubscribeText,
       unsubscribeUrl: "(each lead gets their own link)",
     });
   } catch {

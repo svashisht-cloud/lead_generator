@@ -85,14 +85,14 @@ isOneToOne: true
                   ]
                 },"mailboxes": {
                   Row: {
-                    "consecutive_failures": number,"created_at": string,"daily_cap": number,"email": string,"from_name": string,"id": string,"last_error": string | null,"next_send_at": string | null,"paused": boolean,"postal_address": string,"timezone": string,"user_id": string
+                    "consecutive_failures": number,"created_at": string,"daily_cap": number,"email": string,"from_name": string,"id": string,"last_error": string | null,"next_send_at": string | null,"paused": boolean,"postal_address": string,"timezone": string,"unsubscribe_text": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "consecutive_failures"?: number,"created_at"?: string,"daily_cap"?: number,"email": string,"from_name": string,"id"?: string,"last_error"?: string | null,"next_send_at"?: string | null,"paused"?: boolean,"postal_address": string,"timezone": string,"user_id"?: string
+                    "consecutive_failures"?: number,"created_at"?: string,"daily_cap"?: number,"email": string,"from_name": string,"id"?: string,"last_error"?: string | null,"next_send_at"?: string | null,"paused"?: boolean,"postal_address": string,"timezone": string,"unsubscribe_text"?: string,"user_id"?: string
                   }
                   Update: {
-                    "consecutive_failures"?: number,"created_at"?: string,"daily_cap"?: number,"email"?: string,"from_name"?: string,"id"?: string,"last_error"?: string | null,"next_send_at"?: string | null,"paused"?: boolean,"postal_address"?: string,"timezone"?: string,"user_id"?: string
+                    "consecutive_failures"?: number,"created_at"?: string,"daily_cap"?: number,"email"?: string,"from_name"?: string,"id"?: string,"last_error"?: string | null,"next_send_at"?: string | null,"paused"?: boolean,"postal_address"?: string,"timezone"?: string,"unsubscribe_text"?: string,"user_id"?: string
                   }
                   Relationships: [
                     

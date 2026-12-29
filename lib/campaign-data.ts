@@ -11,6 +11,7 @@ export type MailboxOption = {
   timezone: string;
   dailyCap: number;
   postalAddress: string;
+  unsubscribeText: string;
   usedToday: number;
   /** Active campaigns that send before a new one would. */
   ahead: Queue[];
@@ -33,6 +34,7 @@ export async function loadMailboxes(supabase: Client): Promise<MailboxOption[]> 
       timezone: m.timezone,
       dailyCap: m.daily_cap,
       postalAddress: m.postal_address,
+      unsubscribeText: m.unsubscribe_text,
       usedToday: recent.data.filter(
         (h) => h.mailbox_id === m.id && localNow(m.timezone, new Date(h.attempted_at)).date === today,
       ).length,

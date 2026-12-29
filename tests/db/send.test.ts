@@ -126,13 +126,22 @@ test("sends one complete email, then waits", async () => {
   expect(mail).toContain("Subject: Hi Sam");
   expect(mail).toContain("Dear Sam");
   expect(mail).toContain("1 Test St");
-  expect(mail).toContain(`https://mail.example.test/u/${token}`);
+  expect(mail).toContain(`Don't want emails from me? Unsubscribe: https://mail.example.test/u/${token}`);
   expect(mail).toContain(`List-Unsubscribe: <https://mail.example.test/api/unsubscribe/${token}>`);
   expect(mail).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
   const row = await lead("a@lead.invalid");
   expect(row.status).toBe("sent");
   expect(mail).toContain(`Message-ID: ${row.message_id}`);
   expect((await run()).body.claimed).toBe(0); // the next one isn't due yet
+});
+
+test("uses the mailbox's own unsubscribe wording", async () => {
+  const s = await setUp([{ email: "a@lead.invalid" }]);
+  await db.query("update mailboxes set unsubscribe_text = 'Not for you? Stop here:' where id = $1", [s.mailbox]);
+  await run();
+  const mail = readable(received[0].raw);
+  expect(mail).toContain("Not for you? Stop here: https://mail.example.test/u/");
+  expect(mail).not.toContain("Don't want emails");
 });
 
 test("overlapping runs send each lead once", async () => {

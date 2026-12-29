@@ -148,7 +148,12 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
           <EmailPreview
             leads={pending.map(({ email, fields }) => ({ email, fields }))}
             template={{ subject: c.subject, body: c.body }}
-            mailbox={{ id: c.mailbox_id, email: c.mailboxes.email, postalAddress: c.mailboxes.postal_address }}
+            mailbox={{
+              id: c.mailbox_id,
+              email: c.mailboxes.email,
+              postalAddress: c.mailboxes.postal_address,
+              unsubscribeText: c.mailboxes.unsubscribe_text,
+            }}
           />
         </Card>
       )}
