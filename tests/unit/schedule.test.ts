@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { estimateFinish, localNow, type Queue } from "@/lib/schedule";
+import { estimateFinish, estimateShared, localNow, type Queue } from "@/lib/schedule";
 
 const box = { timezone: "UTC", dailyCap: 10, usedToday: 0 };
 const q = (o: Partial<Queue> = {}): Queue =>
@@ -20,4 +20,13 @@ test("counts the campaign limit, today's sends, a closed window and campaigns ah
 });
 test("uses the mailbox's own date", () => {
   expect(localNow("Pacific/Auckland", new Date("2027-01-03T20:00:00Z"))).toEqual({ date: "2027-01-04", minute: 540 });
+});
+test("shared between mailboxes, it finishes when the slowest one does", () => {
+  const free = { ...box, ahead: [] };
+  expect(estimateShared(q({ leads: 30 }), [free], MON)).toBe("2027-01-06");
+  expect(estimateShared(q({ leads: 30 }), [free, free, free], MON)).toBe("2027-01-04");
+  expect(estimateShared(q({ leads: 31 }), [free, free, free], MON)).toBe("2027-01-05");
+  expect(estimateShared(q({ leads: 30 }), [free, { ...free, dailyCap: 5 }, free], MON)).toBe("2027-01-05");
+  expect(estimateShared(q({ leads: 30 }), [free, { ...free, ahead: [q({ leads: 20 })] }, free], MON)).toBe("2027-01-06");
+  expect(estimateShared(q({ leads: 1 }), [free, free], MON)).toBe("2027-01-04");
 });

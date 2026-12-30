@@ -1,6 +1,6 @@
 import Papa from "papaparse";
 import { requireUser } from "@/lib/auth";
-import { loadLeads } from "@/lib/campaign-data";
+import { loadLeads, loadSenders } from "@/lib/campaign-data";
 import { LEAD_LABELS } from "@/lib/lead-status";
 
 export async function GET(_: Request, { params }: RouteContext<"/campaigns/[id]/export">) {
@@ -13,16 +13,18 @@ export async function GET(_: Request, { params }: RouteContext<"/campaigns/[id]/
   const { timezone } = campaign.mailboxes;
   // Swedish dates are written 2026-12-29 09:30, which spreadsheets sort correctly.
   const clock = new Intl.DateTimeFormat("sv", { timeZone: timezone, dateStyle: "short", timeStyle: "short" });
-  const leads = await loadLeads(supabase, id);
+  const [leads, senders] = await Promise.all([loadLeads(supabase, id), loadSenders(supabase, id)]);
+  const from = new Map(senders.map((m) => [m.id, m.email]));
   const fields = [...new Set(leads.flatMap((l) => Object.keys(l.fields)))];
   const csv = Papa.unparse(
     {
-      fields: ["email", ...fields, "Status", `Time (${timezone})`, "Note"],
+      fields: ["email", ...fields, "Status", `Time (${timezone})`, "Note", "From"],
       data: leads.map((l) => {
         const at = l.sent_at ?? l.claimed_at;
         return [
           l.email, ...fields.map((f) => l.fields[f] ?? ""),
           LEAD_LABELS[l.shown], at ? clock.format(new Date(at)) : "", l.error ?? "",
+          from.get(l.mailbox_id) ?? "",
         ];
       }),
     },

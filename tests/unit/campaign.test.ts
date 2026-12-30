@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
-import { appendRows, checkLeads, guessColumns, renderEmail, templateProblems, toLeads, toTable, type Taken } from "@/lib/campaign";
+import { appendRows, checkLeads, guessColumns, mailboxFor, renderEmail, templateProblems, toLeads, toTable, type Taken } from "@/lib/campaign";
 
 const OFF = { personalLine: false, skipSharedInboxes: false, onePerCompany: false };
 const T = { subject: "Quick idea for {company}", body: "Hi {first_name},\n\nBye" };
-const footer = { postalAddress: "1 Test St", unsubscribeText: "Stop these:", unsubscribeUrl: "https://x.test/u/1" };
+const sender = { name: "Riya", postalAddress: "1 Test St", unsubscribeText: "Stop these:" };
+const LINK = "https://x.test/u/1";
 const lead = (email: string, fields = {}) => ({ email, fields: { first_name: "Sam", company: "Acme", ...fields } });
 const problems = (leads: ReturnType<typeof lead>[], options = {}, taken = new Map<string, Taken>()) =>
   checkLeads(leads, T, { ...OFF, ...options }, taken).map((l) => l.problem);
@@ -25,16 +26,27 @@ test("copes with no header row and an oddly named email column", () => {
 });
 
 test("fills placeholders and always adds the address and unsubscribe link", () => {
-  const { subject, text } = renderEmail(T, lead("a@b.co", { company: "Acme\nBcc: x@y.z", first_name: "{company} $& $1" }), footer);
+  const { subject, text } = renderEmail(T, lead("a@b.co", { company: "Acme\nBcc: x@y.z", first_name: "{company} $& $1" }), sender, LINK);
   expect(subject).toBe("Quick idea for Acme Bcc: x@y.z"); // one line, so no extra headers
   expect(text).toContain("Hi {company} $& $1,"); // values are used as they are, never expanded again
   expect(text).toContain("1 Test St");
   expect(text).toContain("https://x.test/u/1");
 });
 
+test("signs with the sending mailbox's name, whatever the lead's columns say", () => {
+  const signed = { ...T, body: "Hi {first_name},\n\n{sender_name}" };
+  expect(renderEmail(signed, lead("a@b.co", { sender_name: "Someone else" }), sender, LINK).text).toContain("Hi Sam,\n\nRiya\n");
+  expect(templateProblems(signed, ["email", "first_name", "company"], OFF)).toEqual([]);
+  expect(checkLeads([lead("a@b.co")], signed, OFF, new Map())[0].problem).toBeNull();
+});
+
+test("shares leads out evenly", () => {
+  expect([0, 1, 2, 3, 4, 5, 6].map((i) => mailboxFor(i, ["a", "b", "c"]))).toEqual(["a", "b", "c", "a", "b", "c", "a"]);
+});
+
 test("never renders a blank", () => {
-  expect(() => renderEmail(T, lead("a@b.co", { first_name: "  " }), footer)).toThrow(/first_name/);
-  expect(() => renderEmail({ ...T, body: "{constructor}" }, lead("a@b.co"), footer)).toThrow(/constructor/);
+  expect(() => renderEmail(T, lead("a@b.co", { first_name: "  " }), sender, LINK)).toThrow(/first_name/);
+  expect(() => renderEmail({ ...T, body: "{constructor}" }, lead("a@b.co"), sender, LINK)).toThrow(/constructor/);
 });
 
 test("finds problems in the email", () => {

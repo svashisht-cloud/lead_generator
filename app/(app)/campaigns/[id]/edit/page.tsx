@@ -23,7 +23,7 @@ export default async function EditCampaignPage({ params }: PageProps<"/campaigns
       campaignId={id}
       saved={{
         name: c.name,
-        mailboxId: c.mailbox_id,
+        mailboxIds: [...new Set(leads.map((l) => l.mailbox_id))],
         source: "this draft",
         table: { headers: ["email", ...names], rows: leads.map((l) => [l.email, ...names.map((n) => l.fields[n] ?? "")]) },
         columns: ["email", ...names],

@@ -22,6 +22,19 @@ export function localNow(timezone: string, now = new Date()) {
   return { date: `${parts.year}-${parts.month}-${parts.day}`, minute: Number(parts.hour) * 60 + Number(parts.minute) };
 }
 
+type Box = { timezone: string; dailyCap: number; usedToday: number };
+
+/** Roughly when a campaign finishes if its leads are shared evenly between these mailboxes. */
+export function estimateShared(campaign: Queue, mailboxes: (Box & { ahead: Queue[] })[], now = new Date()): string | null {
+  const finishes = mailboxes
+    // The same shares as handing leads out in turn.
+    .map((box, i) => ({ box, leads: Math.ceil((campaign.leads - i) / mailboxes.length) }))
+    .filter(({ leads }) => leads > 0)
+    .map(({ box, leads }) => estimateFinish({ ...campaign, leads }, box, box.ahead, now));
+  if (!finishes.length || finishes.includes(null)) return null;
+  return finishes.sort().at(-1)!;
+}
+
 /**
  * Roughly when `campaign` sends its last email if it starts now. `ahead` is the other active
  * campaigns on the mailbox, oldest first: they use the shared daily cap before this one does.
@@ -29,7 +42,7 @@ export function localNow(timezone: string, now = new Date()) {
  */
 export function estimateFinish(
   campaign: Queue,
-  mailbox: { timezone: string; dailyCap: number; usedToday: number },
+  mailbox: Box,
   ahead: Queue[],
   now = new Date(),
 ): string | null {

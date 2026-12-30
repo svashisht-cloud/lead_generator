@@ -6,16 +6,16 @@ import { flushSync } from "react-dom";
 import { EmailPreview } from "@/components/email-preview";
 import { Button, Card, Field, Input, Notice, Select, Textarea, Toggle } from "@/components/ui";
 import {
-  appendRows, checkLeads, fieldName, guessColumns, isEmail, MAX_LEADS, normaliseEmail, templateProblems, toLeads, toTable,
+  appendRows, checkLeads, fieldName, guessColumns, isEmail, mailboxFor, MAX_LEADS, normaliseEmail, placeholders, SENDER_NAME, templateProblems, toLeads, toTable,
   type Options, type Table, type Taken, type Template,
 } from "@/lib/campaign";
 import type { MailboxOption } from "@/lib/campaign-data";
-import { estimateFinish, localNow, type Schedule } from "@/lib/schedule";
+import { estimateShared, localNow, type Schedule } from "@/lib/schedule";
 import { findTaken, importSheet, saveCampaign } from "./actions";
 
 export type Draft = {
   name: string;
-  mailboxId: string;
+  mailboxIds: string[];
   source: string;
   table: Table;
   /** What each column is: "email", a field name, or "" to ignore it. */
@@ -37,7 +37,7 @@ const longDate = (date: string) =>
 function emptyDraft(mailbox: MailboxOption): Draft {
   return {
     name: "",
-    mailboxId: mailbox.id,
+    mailboxIds: [mailbox.id],
     source: "",
     table: { headers: [], rows: [] },
     columns: [],
@@ -53,14 +53,20 @@ function emptyDraft(mailbox: MailboxOption): Draft {
   };
 }
 
-function restore(key: string): Draft | null {
+function restore(key: string, mailboxes: MailboxOption[]): Draft | null {
   try {
-    const draft: Draft | null = JSON.parse(localStorage.getItem(key) ?? "null");
-    return draft && (draft.name.trim() || draft.table.rows.length) ? draft : null;
+    // Work saved before a campaign could use several mailboxes has a single mailboxId.
+    const draft: (Draft & { mailboxId?: string }) | null = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (!draft || (!draft.name.trim() && !draft.table.rows.length)) return null;
+    const { mailboxId, ...rest } = draft;
+    const ids = (draft.mailboxIds ?? [mailboxId]).filter((id) => mailboxes.some((m) => m.id === id));
+    return { ...rest, mailboxIds: ids.length ? ids : [mailboxes[0].id] };
   } catch {
     return null;
   }
 }
+
+const dailyTotal = (senders: MailboxOption[]) => senders.reduce((sum, m) => sum + m.dailyCap, 0);
 
 type StepProps = { draft: Draft; change: (part: Partial<Draft>) => void };
 
@@ -77,7 +83,7 @@ export default function Editor({
 }) {
   // Typing personal lines takes a while, so unsaved work survives a closed tab.
   const key = `draft:${userId}:${campaignId ?? "new"}`;
-  const [restored] = useState(() => restore(key));
+  const [restored] = useState(() => restore(key, mailboxes));
   const [draft, setDraft] = useState<Draft>(() => restored ?? saved ?? emptyDraft(mailboxes[0]));
   const [step, setStep] = useState(0);
   const [taken, setTaken] = useState<Map<string, Taken>>(new Map());
@@ -97,7 +103,7 @@ export default function Editor({
     }
   }, [key, draft]);
 
-  const mailbox = mailboxes.find((m) => m.id === draft.mailboxId) ?? mailboxes[0];
+  const senders = mailboxes.filter((m) => draft.mailboxIds.includes(m.id));
   const change = (part: Partial<Draft>) => setDraft((d) => ({ ...d, ...part }));
   const leads = useMemo(() => toLeads(draft.table, draft.columns), [draft.table, draft.columns]);
   const checked = useMemo(
@@ -109,6 +115,7 @@ export default function Editor({
   const problems = [
     () => [
       ...(draft.name.trim() ? [] : ["Give the campaign a name."]),
+      ...(senders.length ? [] : ["Choose at least one mailbox to send from."]),
       ...(draft.table.rows.length === 0
         ? ["Add your leads."]
         : draft.columns.includes("email")
@@ -156,7 +163,7 @@ export default function Editor({
         const result = await saveCampaign(
           {
             name: draft.name,
-            mailboxId: mailbox.id,
+            mailboxIds: senders.map((m) => m.id),
             template: draft.template,
             options: draft.options,
             schedule: draft.schedule,
@@ -218,15 +225,19 @@ export default function Editor({
       )}
 
       {step === 0 && <LeadsStep draft={draft} change={change} mailboxes={mailboxes} />}
-      {step === 1 && <EmailStep draft={draft} change={change} />}
+      {step === 1 && <EmailStep draft={draft} change={change} senders={senders} />}
       {step === 2 && <CheckStep draft={draft} change={change} checked={checked} ready={ready.length} />}
-      {step === 3 && <ScheduleStep draft={draft} change={change} mailbox={mailbox} ready={ready.length} />}
+      {step === 3 && <ScheduleStep draft={draft} change={change} senders={senders} ready={ready.length} />}
       {step === LAST && (
         <>
-          <Summary draft={draft} mailbox={mailbox} ready={ready.length} leftOut={checked.length - ready.length} />
+          <Summary draft={draft} senders={senders} ready={ready.length} leftOut={checked.length - ready.length} />
           <Card>
             <h2 className="mb-4 text-lg font-semibold">Read the emails</h2>
-            <EmailPreview leads={ready} template={draft.template} mailbox={mailbox} />
+            <EmailPreview
+              leads={ready.map((l, i) => ({ email: l.email, fields: l.fields, mailboxId: mailboxFor(i, senders).id }))}
+              template={draft.template}
+              mailboxes={senders}
+            />
           </Card>
           <p className="text-sm text-muted">
             {campaignId
@@ -268,24 +279,30 @@ export default function Editor({
 
 function Summary({
   draft,
-  mailbox,
+  senders,
   ready,
   leftOut,
 }: {
   draft: Draft;
-  mailbox: MailboxOption;
+  senders: MailboxOption[];
   ready: number;
   leftOut: number;
 }) {
   const { schedule } = draft;
-  const finish = estimateFinish({ ...schedule, leads: ready }, mailbox, mailbox.ahead);
+  const finish = estimateShared({ ...schedule, leads: ready }, senders);
+  const each = senders.length > 1 ? " from each mailbox" : "";
   const facts = [
     ["Name", draft.name],
     ["Leads", leftOut ? `${ready} (${leftOut} left out)` : String(ready)],
-    ["From", mailbox.email],
+    [
+      "From",
+      senders.length > 1
+        ? senders.map((m, i) => `${m.email}: ${count(Math.max(0, Math.ceil((ready - i) / senders.length)), "lead")}`).join("\n")
+        : senders[0].email,
+    ],
     ["Starts", longDate(schedule.startDate)],
     ["Sends", `${schedule.days.map((d) => DAYS[d - 1]).join(", ")}, ${schedule.startTime} to ${schedule.endTime}`],
-    ["Per day", schedule.dailyLimit ? `Up to ${schedule.dailyLimit}` : `Up to ${mailbox.dailyCap}, shared by the mailbox`],
+    ["Per day", schedule.dailyLimit ? `Up to ${schedule.dailyLimit}${each}` : `Up to ${dailyTotal(senders)}, shared with other campaigns`],
     ["Finishes", finish ? `Around ${longDate(finish)}` : "Not within two years"],
   ];
   return (
@@ -294,7 +311,7 @@ function Summary({
         {facts.map(([label, value]) => (
           <div key={label} className="contents">
             <dt className="text-muted">{label}</dt>
-            <dd className="min-w-0 break-words">{value}</dd>
+            <dd className="min-w-0 whitespace-pre-line break-words">{value}</dd>
           </div>
         ))}
       </dl>
@@ -365,13 +382,34 @@ function LeadsStep({ draft, change, mailboxes }: StepProps & { mailboxes: Mailbo
             <Input value={draft.name} onChange={(e) => change({ name: e.target.value })} />
           </Field>
           {mailboxes.length > 1 && (
-            <Field label="Send from">
-              <Select value={draft.mailboxId} onChange={(e) => change({ mailboxId: e.target.value })}>
+            <fieldset>
+              <legend className="mb-1.5 text-sm font-medium">Send from</legend>
+              <div className="divide-y divide-line rounded-md border border-line px-3">
                 {mailboxes.map((m) => (
-                  <option key={m.id} value={m.id}>{m.email}</option>
+                  <label key={m.id} className="flex min-h-11 cursor-pointer items-center gap-3 py-2">
+                    <input
+                      type="checkbox"
+                      checked={draft.mailboxIds.includes(m.id)}
+                      onChange={(e) =>
+                        change({
+                          mailboxIds: e.target.checked
+                            ? [...draft.mailboxIds, m.id]
+                            : draft.mailboxIds.filter((id) => id !== m.id),
+                        })
+                      }
+                      className="size-5 shrink-0 accent-accent"
+                    />
+                    <span className="min-w-0 text-sm">
+                      <span className="block break-all">{m.email}</span>
+                      <span className="block break-words text-muted">{m.name}</span>
+                    </span>
+                  </label>
                 ))}
-              </Select>
-            </Field>
+              </div>
+              <p className="mt-1.5 text-sm text-muted">
+                Choose more than one to share the leads evenly. Each lead only hears from one mailbox.
+              </p>
+            </fieldset>
           )}
         </div>
         <div className="mt-4 border-t border-line pt-1">
@@ -608,7 +646,7 @@ function ManualLeads({ draft, change }: StepProps) {
 
 // ---- 2. Email ---------------------------------------------------------------
 
-function EmailStep({ draft, change }: StepProps) {
+function EmailStep({ draft, change, senders }: StepProps & { senders: MailboxOption[] }) {
   const { template, options, columns } = draft;
   const subject = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLTextAreaElement>(null);
@@ -618,6 +656,7 @@ function EmailStep({ draft, change }: StepProps) {
     ...new Set([
       ...columns.filter((c) => c && c !== "email" && c !== "personal_line"),
       ...(options.personalLine ? ["personal_line"] : []),
+      SENDER_NAME,
     ]),
   ];
 
@@ -668,6 +707,12 @@ function EmailStep({ draft, change }: StepProps) {
             ))}
           </div>
         </div>
+        {senders.length > 1 && !placeholders(template).includes(SENDER_NAME) && (
+          <p className="rounded-md bg-ok-soft px-3 py-2.5 text-sm text-ok">
+            This goes out from {senders.length} mailboxes. Sign off with {"{sender_name}"} so each email has the right name:{" "}
+            {new Intl.ListFormat("en").format(senders.map((m) => m.name))}.
+          </p>
+        )}
         <p className="text-sm text-muted">Your postal address and an unsubscribe link are added at the end.</p>
       </div>
     </Card>
@@ -793,10 +838,13 @@ function CheckStep({
 
 // ---- 4. Schedule ------------------------------------------------------------
 
-function ScheduleStep({ draft, change, mailbox, ready }: StepProps & { mailbox: MailboxOption; ready: number }) {
+function ScheduleStep({ draft, change, senders, ready }: StepProps & { senders: MailboxOption[]; ready: number }) {
   const { schedule } = draft;
+  const several = senders.length > 1;
+  const most = Math.max(...senders.map((m) => m.dailyCap));
+  const zones = [...new Set(senders.map((m) => m.timezone))];
   const set = (part: Partial<Schedule>) => change({ schedule: { ...schedule, ...part } });
-  const finish = estimateFinish({ ...schedule, leads: ready }, mailbox, mailbox.ahead);
+  const finish = estimateShared({ ...schedule, leads: ready }, senders);
 
   return (
     <Card>
@@ -834,21 +882,23 @@ function ScheduleStep({ draft, change, mailbox, ready }: StepProps & { mailbox: 
             <Input type="time" value={schedule.endTime} onChange={(e) => set({ endTime: e.target.value })} />
           </Field>
         </div>
-        <p className="text-sm text-muted">Times are in {mailbox.timezone}, your mailbox&apos;s timezone.</p>
+        <p className="text-sm text-muted">{zones.length > 1
+            ? `Each mailbox uses its own timezone: ${senders.map((m) => `${m.email} is in ${m.timezone}`).join(", ")}.`
+            : `Times are in ${zones[0]}, your ${several ? "mailboxes'" : "mailbox's"} timezone.`}</p>
         <div className="border-t border-line pt-1">
           <Toggle
             label="Lower daily limit for this campaign"
-            hint={`Your mailbox sends up to ${mailbox.dailyCap} a day. Set fewer here to leave room for other campaigns.`}
+            hint={`Your ${several ? "mailboxes send" : "mailbox sends"} up to ${dailyTotal(senders)} a day${several ? " in total" : ""}. Set fewer here to leave room for other campaigns.`}
             checked={schedule.dailyLimit !== null}
-            onChange={(on) => set({ dailyLimit: on ? Math.max(1, Math.floor(mailbox.dailyCap / 2)) : null })}
+            onChange={(on) => set({ dailyLimit: on ? Math.max(1, Math.floor(most / 2)) : null })}
           />
           {schedule.dailyLimit !== null && (
-            <Field label="Emails per day from this campaign">
+            <Field label={several ? "Emails per day from each mailbox" : "Emails per day from this campaign"}>
               <Input
                 type="number"
                 inputMode="numeric"
                 min={1}
-                max={mailbox.dailyCap}
+                max={most}
                 value={schedule.dailyLimit || ""}
                 onChange={(e) =>
                   set({ dailyLimit: Math.min(100, Math.max(0, Math.floor(Number(e.target.value)))) })
@@ -861,7 +911,7 @@ function ScheduleStep({ draft, change, mailbox, ready }: StepProps & { mailbox: 
           {finish
             ? `${count(ready, "email")}, finishing around ${longDate(finish)} if you start now.`
             : "With this schedule it wouldn't finish within two years."}
-          {mailbox.ahead.some((q) => q.leads > 0) && " Campaigns already running go first."}
+          {senders.some((m) => m.ahead.some((q) => q.leads > 0)) && " Campaigns already running go first."}
         </p>
       </div>
     </Card>

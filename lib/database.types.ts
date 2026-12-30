@@ -45,14 +45,14 @@ isOneToOne: false
                   ]
                 },"leads": {
                   Row: {
-                    "campaign_id": string,"claim_id": string | null,"claimed_at": string | null,"created_at": string,"email": string,"error": string | null,"fields": NonNullable<Json>,"id": string,"message_id": string | null,"position": number,"sent_at": string | null,"status": string,"user_id": string
+                    "campaign_id": string,"claim_id": string | null,"claimed_at": string | null,"created_at": string,"email": string,"error": string | null,"fields": NonNullable<Json>,"id": string,"mailbox_id": string,"message_id": string | null,"position": number,"sent_at": string | null,"status": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "campaign_id": string,"claim_id"?: string | null,"claimed_at"?: string | null,"created_at"?: string,"email": string,"error"?: string | null,"fields"?: NonNullable<Json>,"id"?: string,"message_id"?: string | null,"position"?: never,"sent_at"?: string | null,"status"?: string,"user_id"?: string
+                    "campaign_id": string,"claim_id"?: string | null,"claimed_at"?: string | null,"created_at"?: string,"email": string,"error"?: string | null,"fields"?: NonNullable<Json>,"id"?: string,"mailbox_id": string,"message_id"?: string | null,"position"?: never,"sent_at"?: string | null,"status"?: string,"user_id"?: string
                   }
                   Update: {
-                    "campaign_id"?: string,"claim_id"?: string | null,"claimed_at"?: string | null,"created_at"?: string,"email"?: string,"error"?: string | null,"fields"?: NonNullable<Json>,"id"?: string,"message_id"?: string | null,"position"?: never,"sent_at"?: string | null,"status"?: string,"user_id"?: string
+                    "campaign_id"?: string,"claim_id"?: string | null,"claimed_at"?: string | null,"created_at"?: string,"email"?: string,"error"?: string | null,"fields"?: NonNullable<Json>,"id"?: string,"mailbox_id"?: string,"message_id"?: string | null,"position"?: never,"sent_at"?: string | null,"status"?: string,"user_id"?: string
                   }
                   Relationships: [
                     {
@@ -60,6 +60,12 @@ isOneToOne: false
       columns: ["campaign_id","user_id"]
 isOneToOne: false
       referencedRelation: "campaigns"
+      referencedColumns: ["id","user_id"]
+    },{
+      foreignKeyName: "leads_mailbox_id_user_id_fkey"
+      columns: ["mailbox_id","user_id"]
+isOneToOne: false
+      referencedRelation: "mailboxes"
       referencedColumns: ["id","user_id"]
     }
                   ]

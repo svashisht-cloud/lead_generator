@@ -1,7 +1,7 @@
 -- One user must never reach another user's data, whatever they send to the API.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(67);
+select plan(71);
 
 -- Fixtures: Ann and Bob, each with a mailbox, secret, campaign, lead, history and suppression.
 insert into auth.users (id, email) values
@@ -107,6 +107,15 @@ select throws_ok($$select public.save_draft(pg_temp.draft('bbbbbbbb-0000-0000-00
 select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'), '[{"email":"d9@lead.invalid","fields":{}}]', 'bbbbbbbb-0000-0000-0000-000000000002')$$, '23514', null, 'cannot edit another user''s draft');
 select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'), '[{"email":"d9@lead.invalid","fields":{}}]', 'aaaaaaaa-0000-0000-0000-000000000002')$$, '23514', null, 'cannot edit a campaign that has started');
 select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'), '[]')$$, '23514', null, 'a draft needs a lead');
+
+-- Each lead's mailbox
+select is((select count(*) from public.leads l join public.campaigns c on c.id = l.campaign_id where l.mailbox_id = c.mailbox_id),
+  (select count(*) from public.leads), 'a lead without a mailbox uses the campaign''s');
+select throws_ok($$select public.save_draft(pg_temp.draft('aaaaaaaa-0000-0000-0000-000000000001'),
+  '[{"email":"d9@lead.invalid","fields":{},"mailbox_id":"bbbbbbbb-0000-0000-0000-000000000001"}]')$$, '23503', null, 'cannot give a lead another user''s mailbox');
+select throws_ok($$insert into public.leads (campaign_id, mailbox_id, email) select id, 'bbbbbbbb-0000-0000-0000-000000000001', 'd9@lead.invalid'
+  from public.campaigns where name = 'Edited'$$, '23503', null, 'nor by adding it directly');
+select throws_ok($$update public.leads set mailbox_id = 'aaaaaaaa-0000-0000-0000-000000000001'$$, '42501', null, 'cannot move a lead to another mailbox');
 
 -- Starting and opting out
 select throws_ok($$select public.start_campaign((select id from public.campaigns where name = 'Edited'), 3)$$, '23514', null, 'cannot start with the wrong lead count');

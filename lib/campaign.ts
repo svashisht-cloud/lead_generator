@@ -109,11 +109,21 @@ export function placeholders({ subject, body }: Template): string[] {
   return [...new Set([...`${subject}\n${body}`.matchAll(PLACEHOLDER)].map((m) => m[1].toLowerCase()))];
 }
 
+/** Filled in from the mailbox that sends the email, not from the lead. */
+export const SENDER_NAME = "sender_name";
+
+/** Share leads out evenly, in turn: the mailbox for the lead at this place in the list. */
+export const mailboxFor = <T>(index: number, mailboxes: T[]): T => mailboxes[index % mailboxes.length];
+
 /** Replace {field} with the lead's value. Like mailer.py, a blank is an error, never a gap. */
-function fill(text: string, lead: Lead, oneLine = false): string {
+function fill(text: string, lead: Lead, senderName: string, oneLine = false): string {
   return text.replace(PLACEHOLDER, (_, name: string) => {
     const key = name.toLowerCase();
-    const value = (key === "email" ? lead.email : Object.hasOwn(lead.fields, key) ? lead.fields[key] : "").trim();
+    const value = (
+      key === "email" ? lead.email
+      : key === SENDER_NAME ? senderName
+      : Object.hasOwn(lead.fields, key) ? lead.fields[key] : ""
+    ).trim();
     if (!value) throw new Error(`"${key}" is empty`);
     return oneLine ? value.replace(/\s+/g, " ") : value;
   });
@@ -122,14 +132,14 @@ function fill(text: string, lead: Lead, oneLine = false): string {
 /** The same as the database's default. */
 export const DEFAULT_UNSUBSCRIBE_TEXT = "Don't want emails from me? Unsubscribe:";
 
-export type Footer = { postalAddress: string; unsubscribeText: string; unsubscribeUrl: string };
+export type Sender = { name: string; postalAddress: string; unsubscribeText: string };
 
-export function renderEmail(template: Template, lead: Lead, footer: Footer) {
+export function renderEmail(template: Template, lead: Lead, sender: Sender, unsubscribeUrl: string) {
   return {
-    subject: fill(template.subject.trim(), lead, true),
+    subject: fill(template.subject.trim(), lead, sender.name, true),
     text:
-      `${fill(template.body.replace(/\r\n/g, "\n").trim(), lead)}\n\n--\n${footer.postalAddress.trim()}\n` +
-      `${footer.unsubscribeText.trim()} ${footer.unsubscribeUrl}\n`,
+      `${fill(template.body.replace(/\r\n/g, "\n").trim(), lead, sender.name)}\n\n--\n${sender.postalAddress.trim()}\n` +
+      `${sender.unsubscribeText.trim()} ${unsubscribeUrl}\n`,
   };
 }
 
@@ -148,7 +158,7 @@ export function templateProblems(template: Template, columns: string[], options:
       if (!options.personalLine) problems.push("Remove {personal_line}, or turn on “Personal line for each lead” in step 1.");
     } else if (name === "postal_address" || name.startsWith("unsubscribe")) {
       problems.push(`Remove {${name}}. Your address and an unsubscribe link are added to every email.`);
-    } else if (!columns.includes(name)) {
+    } else if (name !== SENDER_NAME && !columns.includes(name)) {
       problems.push(`{${name}} doesn't match any of your columns.`);
     }
   }
@@ -185,7 +195,7 @@ export function checkLeads(
   options: Options,
   taken: ReadonlyMap<string, Taken>,
 ): Checked[] {
-  const needed = placeholders(template).filter((name) => name !== "email");
+  const needed = placeholders(template).filter((name) => name !== "email" && name !== SENDER_NAME);
   const seen = new Set<string>();
   const companies = new Set<string>();
 

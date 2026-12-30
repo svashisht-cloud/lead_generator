@@ -14,6 +14,8 @@ export type LeadRow = {
   /** Already formatted in the mailbox's timezone. */
   when: string;
   note: string;
+  /** The sending mailbox. Only set when the campaign uses more than one. */
+  from?: string;
 };
 
 const STYLE: Record<LeadStatus, string> = {
@@ -81,6 +83,7 @@ export function LeadTable({ leads }: { leads: LeadRow[] }) {
                   {lead.name}
                   {lead.company && <span className="sm:hidden">{lead.name && " · "}{lead.company}</span>}
                 </span>
+                {lead.from && <span className="block break-words text-muted">From {lead.from}</span>}
                 {lead.note && <span className="mt-1 block break-words text-muted">{lead.note}</span>}
               </td>
               <td className="hidden break-words py-3 pr-3 sm:table-cell">{lead.company}</td>

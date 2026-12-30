@@ -7,7 +7,7 @@ import { EmailPreview } from "@/components/email-preview";
 import { LeadTable } from "@/components/lead-table";
 import { Card, Notice } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
-import { loadLeads } from "@/lib/campaign-data";
+import { loadLeads, loadSenders } from "@/lib/campaign-data";
 import { deleteDraft, setCampaignPaused, startCampaign } from "../actions";
 
 export const metadata: Metadata = { title: "Campaign" };
@@ -21,7 +21,8 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
   const { supabase } = await requireUser();
   const { data: c } = await supabase.from("campaigns").select("*, mailboxes(*)").eq("id", id).maybeSingle();
   if (!c?.mailboxes) notFound();
-  const leads = await loadLeads(supabase, id);
+  const [leads, senders] = await Promise.all([loadLeads(supabase, id), loadSenders(supabase, id)]);
+  const several = senders.length > 1;
   const pending = leads.filter((l) => l.status === "pending");
 
   const { timezone } = c.mailboxes;
@@ -38,26 +39,45 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
       status: l.shown,
       when: at ? clock.format(new Date(at)) : "",
       note: l.error ?? "",
+      from: several ? senders.find((m) => m.id === l.mailbox_id)?.email : undefined,
     };
   });
   const sent = leads.filter((l) => l.status === "sent").length;
   const count = (shown: string) => leads.filter((l) => l.shown === shown).length;
 
-  const { next_send_at: nextSend, paused: mailboxPaused, last_error: mailboxError } = c.mailboxes;
-  const waiting = c.status === "active" && pending.length > 0 && !mailboxPaused;
+  const queued = senders.filter((m) => pending.some((l) => l.mailbox_id === m.id));
+  const stopped = queued.filter((m) => m.paused);
+  const sending = queued.filter((m) => !m.paused);
+  const waiting = c.status === "active" && sending.length > 0;
+  // The soonest of the mailboxes. No time set means it's due now.
+  const nextSend = Math.min(...sending.map((m) => (m.next_send_at ? Date.parse(m.next_send_at) : 0)));
+  const sameZone = senders.every((m) => m.timezone === timezone);
+  const total = senders.reduce((sum, m) => sum + m.daily_cap, 0);
 
   const facts = [
     ...(waiting
-      ? [["Next email", !nextSend || new Date(nextSend) <= new Date() ? "Within 5 minutes" : `Around ${clock.format(new Date(nextSend))}`]]
+      ? [["Next email", nextSend <= new Date().getTime() ? "Within 5 minutes" : `Around ${clock.format(new Date(nextSend))}`]]
       : []),
     ["Sent", `${sent} of ${leads.length}`],
     ...(count("replied") ? [["Replied", String(count("replied"))]] : []),
     ...(count("unsubscribed") ? [["Unsubscribed", String(count("unsubscribed"))]] : []),
-    ["From", c.mailboxes.email],
+    [
+      "From",
+      several
+        ? senders.map((m) => {
+            const own = leads.filter((l) => l.mailbox_id === m.id);
+            return `${m.email}: ${own.filter((l) => l.status === "sent").length} of ${own.length} sent`;
+          }).join("\n")
+        : (senders[0] ?? c.mailboxes).email,
+    ],
     ["Starts", c.start_date],
     ["Sends", `${c.sending_days.map((d) => DAYS[d - 1]).join(", ")}, ${c.start_time.slice(0, 5)} to ${c.end_time.slice(0, 5)}`],
-    ["Timezone", timezone],
-    ["Daily limit", c.daily_limit ? `${c.daily_limit} from this campaign` : `${c.mailboxes.daily_cap}, shared by the mailbox`],
+    ["Timezone", sameZone ? timezone : `Each mailbox sends in its own. Times on this page are in ${timezone}`],
+    ["Daily limit", several
+      ? c.daily_limit
+        ? `${c.daily_limit} from each mailbox`
+        : `${total} in total, shared with these mailboxes' other campaigns`
+      : c.daily_limit ? `${c.daily_limit} from this campaign` : `${total}, shared by the mailbox`],
   ];
 
   return (
@@ -72,19 +92,20 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
             {created !== undefined ? "Campaign created." : "Changes saved."} Nobody has been emailed.
           </Notice>
         )}
-        {mailboxPaused && c.status === "active" && (
-          <Notice kind="error">
-            Sending has stopped because your mailbox is paused. {mailboxError}{" "}
-            <Link href="/mailbox" className="underline">Open Mailbox</Link>
+        {c.status === "active" && stopped.map((m) => (
+          <Notice key={m.id} kind="error">
+            Sending from {m.email} has stopped because it&apos;s paused.{" "}
+            {sending.length > 0 && "Its leads are waiting; the other mailboxes carry on. "}
+            {m.last_error} <Link href="/mailbox" className="underline">Open Mailbox</Link>
           </Notice>
-        )}
+        ))}
       </div>
       <Card>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
           {facts.map(([label, value]) => (
             <div key={label} className="contents">
               <dt className="text-muted">{label}</dt>
-              <dd className="min-w-0 break-words">{value}</dd>
+              <dd className="min-w-0 whitespace-pre-line break-words">{value}</dd>
             </div>
           ))}
         </dl>
@@ -107,7 +128,7 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
               <summary className="cursor-pointer text-sm font-medium">Start sending</summary>
               <p className="mb-4 mt-3 text-sm text-muted">
                 This emails {pending.length === 1 ? "1 real person" : `${pending.length} real people`} from{" "}
-                {c.mailboxes.email}, spread over your sending hours. You can pause at any time, but emails already sent
+                {new Intl.ListFormat("en").format(senders.map((m) => m.email))}, spread over your sending hours. You can pause at any time, but emails already sent
                 can&apos;t be undone.
               </p>
               <ActionForm
@@ -146,14 +167,15 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
         <Card>
           <h2 className="mb-4 text-lg font-semibold">Emails not sent yet</h2>
           <EmailPreview
-            leads={pending.map(({ email, fields }) => ({ email, fields }))}
+            leads={pending.map((l) => ({ email: l.email, fields: l.fields, mailboxId: l.mailbox_id }))}
             template={{ subject: c.subject, body: c.body }}
-            mailbox={{
-              id: c.mailbox_id,
-              email: c.mailboxes.email,
-              postalAddress: c.mailboxes.postal_address,
-              unsubscribeText: c.mailboxes.unsubscribe_text,
-            }}
+            mailboxes={senders.map((m) => ({
+              id: m.id,
+              email: m.email,
+              name: m.from_name,
+              postalAddress: m.postal_address,
+              unsubscribeText: m.unsubscribe_text,
+            }))}
           />
         </Card>
       )}

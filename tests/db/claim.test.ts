@@ -187,6 +187,112 @@ describe("campaign limit", () => {
   });
 });
 
+describe("several mailboxes in one campaign", () => {
+  // Leads are shared out in turn, as the app does.
+  async function shared(leads: number, boxes: { tz?: string; cap?: number }[], opts: Row = {}) {
+    const u = await user();
+    const ms: string[] = [];
+    for (const b of boxes) ms.push(await mailbox(u, b));
+    const c = await campaign(u, ms[0], leads, { ...opts, start: false });
+    const rows = await q("select id from leads where campaign_id = $1 order by position", [c]);
+    for (const [i, r] of rows.entries()) await q("update leads set mailbox_id = $1 where id = $2", [ms[i % ms.length], r.id]);
+    await q("update campaigns set status = 'active' where id = $1", [c]);
+    for (const m of ms) await due(m);
+    return { u, ms, c };
+  }
+  const status = async (c: string) => (await one("select status from campaigns where id = $1", [c])).status;
+
+  test("each mailbox sends only its own leads, once, even in parallel runs", async () => {
+    const { ms, c } = await shared(9, [{}, {}, {}]);
+    const sent: Row[] = [];
+    for (let i = 0; i < 3; i++) {
+      const now = plus(MON, i * 5);
+      const rows = (await Promise.all(Array.from({ length: 20 }, () => claim(now)))).flat();
+      expect(new Set(rows.map((r) => r.mailbox_id))).toEqual(new Set(ms));
+      expect(rows).toHaveLength(3);
+      for (const r of rows) { sent.push(r); await record(r.claim_id, "sent", now); }
+      for (const m of ms) await due(m);
+    }
+    expect(new Set(sent.map((r) => r.lead_email)).size).toBe(9);
+    for (const r of sent) expect((await lead(r.lead_id)).mailbox_id).toBe(r.mailbox_id);
+    expect(await status(c)).toBe("done");
+  });
+
+  test("each mailbox keeps its own cap, and the campaign limit applies to each", async () => {
+    const day = async (ms: string[]) => {
+      const n: Row = {};
+      for (let i = 0; i < 12; i++) {
+        for (const m of ms) await due(m);
+        const now = plus(MON, i * 5);
+        for (const r of await claim(now)) { n[r.mailbox_id] = (n[r.mailbox_id] ?? 0) + 1; await record(r.claim_id, "sent", now); }
+      }
+      return ms.map((m) => n[m] ?? 0);
+    };
+    const a = await shared(20, [{ cap: 2 }, { cap: 5 }]);
+    expect(await day(a.ms)).toEqual([2, 5]);
+    await q("update campaigns set status = 'paused' where id = $1", [a.c]);
+    const b = await shared(20, [{ cap: 2 }, { cap: 5 }]);
+    await q("update campaigns set daily_limit = 3 where id = $1", [b.c]);
+    expect(await day(b.ms)).toEqual([2, 3]);
+  });
+
+  test("a mailbox that pauses keeps its leads; the others carry on and the campaign stays open", async () => {
+    const { ms, c } = await shared(4, [{}, {}]);
+    for (let i = 0; i < 3; i++) {
+      const now = plus(MON, i * 5);
+      for (const r of await claim(now)) await record(r.claim_id, r.mailbox_id === ms[1] ? "auth_failed" : "sent", now, "Login failed");
+      await due(ms[0]); await due(ms[1]);
+    }
+    expect((await box(ms[0])).paused).toBe(false);
+    expect((await box(ms[1])).paused).toBe(true);
+    const left = await q("select mailbox_id from leads where campaign_id = $1 and status = 'pending'", [c]);
+    expect(left.map((l) => l.mailbox_id)).toEqual([ms[1], ms[1]]);
+    expect(await status(c)).toBe("active");
+  });
+
+  test("starting plans every mailbox, each in its own timezone", async () => {
+    const { ms, c } = await shared(4, [{ tz: "America/New_York" }, { tz: "Asia/Kolkata" }]);
+    const at9 = async (m: string) =>
+      (await one("select to_char(next_send_at at time zone timezone, 'HH24') as h from mailboxes where id = $1", [m])).h;
+    await q("update campaigns set status = 'paused' where id = $1", [c]);
+    await q("update campaigns set start_date = current_date + 30 where id = $1", [c]);
+    await q("update campaigns set status = 'active' where id = $1", [c]);
+    expect(await Promise.all(ms.map(at9))).toEqual(["09", "09"]);
+    await q("update mailboxes set next_send_at = null");
+    // Kolkata's window is open at 04:00 UTC, New York's is not.
+    await q("update campaigns set status = 'paused' where id = $1", [c]);
+    await q("update campaigns set start_date = '2026-01-01' where id = $1", [c]);
+    await q("update campaigns set status = 'active' where id = $1", [c]);
+    for (const m of ms) await due(m);
+    expect((await claim("2027-01-04T04:00:00Z")).map((r) => r.mailbox_id)).toEqual([ms[1]]);
+  });
+
+  test("the campaign still closes when both mailboxes finish at the same moment", async () => {
+    const { ms, c } = await shared(2, [{}, {}]);
+    const rows = await claim(MON);
+    expect(rows).toHaveLength(2);
+    // Two open transactions, so neither sees the other's result.
+    const [x, y] = [await server.connect(), await server.connect()];
+    for (const [conn, r] of [[x, rows[0]], [y, rows[1]]] as const) {
+      await conn.query("begin");
+      await conn.query("select record_send_result($1, 'sent', null, null, $2)", [r.claim_id, MON]);
+    }
+    await x.query("commit"); await y.query("commit");
+    x.release(); y.release();
+    expect(await status(c)).toBe("active");
+    await claim(plus(MON, 5));
+    expect(await status(c)).toBe("done");
+    expect(ms).toHaveLength(2);
+  });
+
+  test("an opt-out from one mailbox's email stops the others too", async () => {
+    const { u, c, ms } = await shared(2, [{}, {}]);
+    const other = await one("select email from leads where campaign_id = $1 and mailbox_id = $2", [c, ms[1]]);
+    await q("insert into suppressions (user_id, email) values ($1, $2)", [u, other.email]);
+    expect((await claim(MON)).map((r) => r.mailbox_id)).toEqual([ms[0]]);
+  });
+});
+
 describe("sending window", () => {
   const claims = async (tz: string, now: string, opts: Row = {}) => {
     const u = await user(); const m = await mailbox(u, { tz });

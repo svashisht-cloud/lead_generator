@@ -6,9 +6,10 @@ import { redirect } from "next/navigation";
 import type { FormState } from "@/components/action-form";
 import { requireUser } from "@/lib/auth";
 import {
-  checkLeads, MAX_LEADS, normaliseEmail, renderEmail, templateProblems,
+  checkLeads, MAX_LEADS, mailboxFor, normaliseEmail, renderEmail, templateProblems,
   type Lead, type Options, type Taken, type Template,
 } from "@/lib/campaign";
+import { loadSenders } from "@/lib/campaign-data";
 import { fetchSheet } from "@/lib/google-sheet";
 import type { Schedule } from "@/lib/schedule";
 import { sendToSelf } from "@/lib/send-to-self";
@@ -16,7 +17,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 export type CampaignInput = {
   name: string;
-  mailboxId: string;
+  /** Leads are shared evenly between these. */
+  mailboxIds: string[];
   template: Template;
   options: Options;
   schedule: Schedule;
@@ -66,7 +68,8 @@ export async function saveCampaign(input: CampaignInput, campaignId?: string): P
   const limit = schedule?.dailyLimit ?? null;
 
   if (!str(input?.name).trim()) return { error: "Give the campaign a name." };
-  if (!UUID.test(str(input.mailboxId))) return { error: "Choose a mailbox." };
+  const mailboxIds = Array.isArray(input.mailboxIds) ? [...new Set(input.mailboxIds)] : [];
+  if (!mailboxIds.length || !mailboxIds.every((id) => UUID.test(str(id)))) return { error: "Choose a mailbox to send from." };
   if (campaignId !== undefined && !UUID.test(str(campaignId))) return { error: "That campaign wasn't found." };
   if (!Array.isArray(input.leads) || input.leads.length < 1 || input.leads.length > MAX_LEADS)
     return { error: `A campaign needs between 1 and ${MAX_LEADS} leads.` };
@@ -91,7 +94,7 @@ export async function saveCampaign(input: CampaignInput, campaignId?: string): P
   const { data, error } = await supabase.rpc("save_draft", {
     p_campaign: {
       name: input.name.trim(),
-      mailbox_id: input.mailboxId,
+      mailbox_id: mailboxIds[0],
       subject: template.subject,
       body: template.body,
       start_date: schedule.startDate,
@@ -103,7 +106,7 @@ export async function saveCampaign(input: CampaignInput, campaignId?: string): P
       one_per_company: options.onePerCompany,
       daily_limit: limit,
     },
-    p_leads: leads,
+    p_leads: leads.map((lead, i) => ({ ...lead, mailbox_id: mailboxFor(i, mailboxIds) })),
     p_id: campaignId,
   });
   if (error) return { error: "Couldn't save the campaign. Go back to Check leads, then try again." };
@@ -119,11 +122,12 @@ export async function sendPreview(mailboxId: string, template: Template, lead: L
   const host = (await headers()).get("host");
   let mail;
   try {
-    mail = renderEmail(cleanTemplate(template), cleanLead(lead), {
-      postalAddress: mailbox.postal_address,
-      unsubscribeText: mailbox.unsubscribe_text,
-      unsubscribeUrl: `https://${host}/u/sample`,
-    });
+    mail = renderEmail(
+      cleanTemplate(template),
+      cleanLead(lead),
+      { name: mailbox.from_name, postalAddress: mailbox.postal_address, unsubscribeText: mailbox.unsubscribe_text },
+      `https://${host}/u/sample`,
+    );
   } catch {
     return { error: "This email has a blank in it. Fix it first." };
   }
@@ -134,16 +138,17 @@ export async function sendPreview(mailboxId: string, template: Template, lead: L
 export async function startCampaign(_: FormState, data: FormData): Promise<FormState> {
   const { supabase } = await requireUser();
   const id = str(data.get("id"));
-  const { data: campaign } = await supabase
-    .from("campaigns").select("id, mailboxes(id, paused, postal_address)").eq("id", id).maybeSingle();
-  if (!campaign?.mailboxes) return { error: "That campaign wasn't found. Reload the page." };
-  const { mailboxes: mailbox } = campaign;
-  const { data: secret } = await createAdminClient()
-    .from("mailbox_secrets").select("mailbox_id").eq("mailbox_id", mailbox.id).maybeSingle();
-  if (!secret) return { error: "Your mailbox is disconnected. Enter its password on the Mailbox page first." };
-  if (mailbox.paused) return { error: "Your mailbox is paused. Resume it on the Mailbox page first." };
-  if (/to be added/i.test(mailbox.postal_address))
-    return { error: "Add your real postal address on the Mailbox page first. It's in every email." };
+  const senders = UUID.test(id) ? await loadSenders(supabase, id) : [];
+  if (!senders.length) return { error: "That campaign wasn't found. Reload the page." };
+  const { data: secrets } = await createAdminClient()
+    .from("mailbox_secrets").select("mailbox_id").in("mailbox_id", senders.map((m) => m.id));
+  for (const m of senders) {
+    if (!secrets?.some((s) => s.mailbox_id === m.id))
+      return { error: `${m.email} is disconnected. Enter its password on the Mailbox page first.` };
+    if (m.paused) return { error: `${m.email} is paused. Resume it on the Mailbox page first.` };
+    if (/to be added/i.test(m.postal_address))
+      return { error: `Add your real postal address for ${m.email} on the Mailbox page first. It's in every email.` };
+  }
 
   const { error } = await supabase.rpc("start_campaign", {
     p_campaign: id,

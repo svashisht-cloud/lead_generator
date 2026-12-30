@@ -58,11 +58,8 @@ export async function sendDue(openTransport: OpenTransport = realTransport) {
         ...renderEmail(
           { subject: claim.subject, body: claim.body },
           { email: claim.lead_email, fields: claim.fields as Fields },
-          {
-            postalAddress: claim.postal_address,
-            unsubscribeText: mailbox.unsubscribe_text,
-            unsubscribeUrl: `${appUrl}/u/${token}`,
-          },
+          { name: claim.from_name, postalAddress: claim.postal_address, unsubscribeText: mailbox.unsubscribe_text },
+          `${appUrl}/u/${token}`,
         ),
         messageId: `<${claim.claim_id}@${claim.mailbox_email.split("@")[1]}>`,
         headers: {

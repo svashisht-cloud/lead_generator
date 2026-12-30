@@ -83,6 +83,8 @@ select status_code, content, error_msg, created from net._http_response order by
 select vault.update_secret((select id from vault.secrets where name = 'cron_secret'), '<new secret>');
 ```
 
+**Several mailboxes in one campaign:** leads are shared out evenly when the campaign is saved, and each lead keeps its mailbox. Caps, spacing, timezone and pausing stay per mailbox, and so does the campaign's own daily limit. If one mailbox pauses, its leads wait and the others carry on. `{sender_name}` is the sending mailbox's name.
+
 **Limits:** each mailbox sends at most one email per 5-minute run. The daily limit counts every attempt, not only successes. Supabase pauses free projects after a week without activity.
 
 ## Tests

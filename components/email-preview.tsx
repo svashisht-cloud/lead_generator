@@ -2,33 +2,30 @@
 
 import { useState, useTransition } from "react";
 import { sendPreview } from "@/app/(app)/campaigns/actions";
-import { renderEmail, type Lead, type Template } from "@/lib/campaign";
+import { renderEmail, type Lead, type Sender, type Template } from "@/lib/campaign";
 import { Button, Notice } from "./ui";
 
 /** Steps through every email exactly as it will be sent. */
 export function EmailPreview({
   leads,
   template,
-  mailbox,
+  mailboxes,
 }: {
-  leads: Lead[];
+  leads: (Lead & { mailboxId: string })[];
   template: Template;
-  mailbox: { id: string; email: string; postalAddress: string; unsubscribeText: string };
+  mailboxes: (Sender & { id: string; email: string })[];
 }) {
   const [index, setIndex] = useState(0);
   const [result, setResult] = useState<{ ok?: string; error?: string }>({});
   const [pending, startTransition] = useTransition();
   const at = Math.min(index, leads.length - 1);
   const lead = leads[at];
-  if (!lead) return null;
+  const mailbox = mailboxes.find((m) => m.id === lead?.mailboxId);
+  if (!lead || !mailbox) return null;
 
   let mail: ReturnType<typeof renderEmail>;
   try {
-    mail = renderEmail(template, lead, {
-      postalAddress: mailbox.postalAddress,
-      unsubscribeText: mailbox.unsubscribeText,
-      unsubscribeUrl: "(each lead gets their own link)",
-    });
+    mail = renderEmail(template, lead, mailbox, "(each lead gets their own link)");
   } catch {
     return <Notice kind="error">This email has a blank in it.</Notice>;
   }
@@ -51,6 +48,7 @@ export function EmailPreview({
         </Button>
       </div>
       <article aria-label="Email preview" className="rounded-md border border-line p-4">
+        <p className="break-words text-sm text-muted">From: {mailbox.name}, {mailbox.email}</p>
         <p className="break-all text-sm text-muted">To: {lead.email}</p>
         <p className="mt-1 break-words font-semibold">{mail.subject}</p>
         <p className="mt-4 whitespace-pre-wrap break-words">{mail.text}</p>
